@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "${modId}",
+  "version": "${version}",
+  "name": "${modName}",
+  "description": "${modDescription}",
+  "authors": [
+    "${authors}"
+  ],
+  "contact": {
+    "homepage": "${homepage}",
+    "issues": "${issues}",
+    "sources": "${sources}"
+  },
+  "license": "${license}",
+  "environment": "${environment}",
+  "entrypoints": {
+    "main": [
+      "dev.sodasyrup.lodestone.loaders.fabric.FabricEntrypoint"
+    ],
+    "client": [
+      "dev.sodasyrup.lodestone.loaders.fabric.FabricClientEntrypoint"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=${fl}",
+    "java": ">=21",
+    "minecraft": "${mc}",
+    "fabric-api": ">=${fapi}"
+  }
+}

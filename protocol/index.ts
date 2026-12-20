@@ -1,0 +1,315 @@
+export const PROTOCOL_VERSION = 1;
+export const BRIDGE_CONNECTION_FILE = ".lodestone/bridge.json";
+export const RELOAD_SCOPES = [
+  "CLIENT_ASSETS",
+  "SERVER_DATA",
+  "WORLD_RESTART",
+  "GAME_RESTART",
+] as const;
+export type ReloadScope = (typeof RELOAD_SCOPES)[number];
+export type Loader = "fabric" | "neoforge";
+
+export interface BridgeConnection {
+  port: number;
+  token: string;
+  minecraftVersion: string;
+  loader: Loader;
+  instancePath: string;
+}
+
+export interface SnapshotMetadata {
+  id: string;
+  protocolVersion: typeof PROTOCOL_VERSION;
+  capturedAt: string;
+  minecraftVersion: string;
+  loader: Loader | null;
+  versionLabel?: string;
+  frozen?: boolean;
+  parentSnapshotId?: string | null;
+}
+
+export interface ItemEntry {
+  id: string;
+  name: string;
+  maxStackSize: number;
+  modId?: string;
+  tooltip?: string[];
+  iconUrl?: string;
+}
+
+export interface TagEntry {
+  id: string;
+  registry: string;
+  entries: string[];
+}
+
+export type RecipeIngredient = { item: string } | { tag: string };
+
+export interface RecipeEntry {
+  id: string;
+  type: string;
+  ingredients: RecipeIngredient[];
+  width?: number;
+  height?: number;
+  grid?: (RecipeIngredient | null)[];
+  result: { item: string; count: number };
+}
+
+export interface ConfigSpecEntry {
+  modId: string;
+  file: string;
+  key: string;
+  defaultValue: ConfigValue;
+  liveValue?: ConfigValue;
+  comment?: string;
+  range?: { min: number; max: number };
+  reloadScope: ReloadScope;
+  requiresWorldRestart: boolean;
+  requiresGameRestart: boolean;
+}
+
+export type ConfigValue = boolean | number | string | ConfigValue[];
+
+export interface BlockProperty {
+  name: string;
+  values: string[];
+}
+
+export interface BlockEntry {
+  id: string;
+  name: string;
+  modId?: string;
+  properties: BlockProperty[];
+  defaultState: Record<string, string>;
+}
+
+export interface EntityEntry {
+  id: string;
+  name: string;
+  modId?: string;
+  category: string;
+  width: number;
+  height: number;
+}
+
+export interface LootTableEntry {
+  id: string;
+  poolsCount: number;
+  itemIds: string[];
+}
+
+export interface VillagerTradeEntry {
+  profession: string;
+  level: number;
+  listingCount: number;
+  sampleOffers: {
+    costA: { item: string; count: number };
+    costB?: { item: string; count: number };
+    result: { item: string; count: number };
+  }[];
+}
+
+export interface WorldgenSummary {
+  biomes: string[];
+  dimensions: string[];
+  structures: string[];
+  placedFeatures: string[];
+}
+
+export interface VirtualOverlaySummary {
+  virtualItems: Array<{ id: string; name: string; kind: "item" | "block" | "fluid"; sourcePath: string }>;
+  configDiffs: Array<{ file: string; key: string; modId?: string; liveValue: string; diskValue: string; reloadScope: ReloadScope }>;
+  modJarChanges: Array<{ file: string; modId?: string; name?: string; version?: string; status: "added" | "removed" }>;
+  reconciliationIssues: string[];
+}
+
+export interface CliActionResult {
+  ok: boolean;
+  command: string;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface Snapshot {
+  blocks?: BlockEntry[];
+  entities?: EntityEntry[];
+  lootTables?: LootTableEntry[];
+  villagerTrades?: VillagerTradeEntry[];
+  worldgen?: WorldgenSummary;
+  mods?: ModEntry[];
+  metadata: SnapshotMetadata;
+  items: ItemEntry[];
+  tags: TagEntry[];
+  recipes: RecipeEntry[];
+  configSpecs: ConfigSpecEntry[];
+}
+
+export interface ReloadRequest {
+  requestId: string;
+  scope: "CLIENT_ASSETS" | "SERVER_DATA";
+}
+
+export interface ReloadResult extends ReloadRequest {
+  success: boolean;
+  errors: string[];
+}
+
+export interface RegistryEntries {
+  items: ItemEntry;
+  tags: TagEntry;
+  recipes: RecipeEntry;
+}
+export type RegistryKind = keyof RegistryEntries;
+export type RegistryEntry = RegistryEntries[RegistryKind];
+
+export type BridgeEvent =
+  | { type: "reload_started"; payload: ReloadRequest }
+  | { type: "reload_finished"; payload: ReloadResult }
+  | {
+      type: "registry_diff";
+      payload: {
+        snapshotId: string;
+        registry: RegistryKind;
+        added: string[];
+        changed: string[];
+        removed: string[];
+      };
+    }
+  | { type: "log_error"; payload: { message: string; path?: string } };
+
+export interface PendingChange {
+  path: string;
+  scope: ReloadScope;
+}
+
+export interface InspectorStatus {
+  connection: "offline" | "live";
+  sample: boolean;
+  snapshot: SnapshotMetadata;
+  pendingChanges: PendingChange[];
+}
+
+export interface RegistryDetail {
+  entry: RegistryEntry;
+  items: ItemEntry[];
+  tags: TagEntry[];
+  recipes: RecipeEntry[];
+}
+
+export interface EntryDiff<T> {
+  added: T[];
+  removed: T[];
+  changed: { before: T; after: T }[];
+}
+
+export interface VersionDiff {
+  base: SnapshotMetadata;
+  target: SnapshotMetadata;
+  items: EntryDiff<ItemEntry>;
+  tags: EntryDiff<TagEntry>;
+  recipes: EntryDiff<RecipeEntry>;
+  mods: { added: ModEntry[]; removed: ModEntry[]; changed: Array<{ id: string; before: ModEntry; after: ModEntry }> };
+  configs: { changed: Array<{ file: string; key: string; modId: string; before: ConfigValue; after: ConfigValue }> };
+  changelog: string;
+}
+
+export type InspectorEvent = BridgeEvent
+  | { type: "status"; payload: InspectorStatus }
+  | { type: "cli_output"; payload: { message: string; stream: "stdout" | "stderr" } };
+
+export interface ModDependency {
+  id: string;
+  required?: boolean;
+  version?: string;
+}
+
+export interface ModEntry {
+  id: string;
+  jarFile?: string;
+  name: string;
+  version?: string;
+  side?: string;
+  source?: string;
+  dependencies?: ModDependency[];
+  isLibrary?: boolean;
+}
+
+export interface WorkspaceConfig {
+  packPath: string | null;
+  instancePath: string | null;
+  prismRoot: string | null;
+}
+
+export interface PrismInstance {
+  id: string;
+  name: string;
+  instancePath: string;
+  minecraftVersion: string | null;
+  loader: Loader | null;
+  loaderVersion: string | null;
+  hasBridge: boolean;
+}
+
+export interface PrismGroupSummary {
+  name: string | null;
+  instances: PrismInstance[];
+}
+
+export interface CreatePrismInstanceRequest {
+  name: string;
+  minecraftVersion: string;
+  loader: Loader;
+  loaderVersion?: string;
+  group?: string;
+}
+
+export interface PakkuSummary {
+  detected: boolean;
+  packPath: string | null;
+  projectCount: number;
+  mods: Array<{ id: string; name?: string; side?: string; version?: string; source?: string; dependencies?: string[] }>;
+}
+
+export interface PackNoteEntry {
+  targetId: string;
+  kind: "mod" | "item" | "recipe" | "tag";
+  tags: string[];
+  note: string;
+  updatedAt: string;
+}
+
+export interface ModAuditEntry {
+  mod: ModEntry;
+  customTags: string[];
+  note: string;
+  side?: string;
+  source?: string;
+  requiredBy: string[];
+  isLibrary: boolean;
+  isOrphanLibrary: boolean;
+  referencedByRegistries: number;
+}
+
+export interface ProgressionNode {
+  item: ItemEntry;
+  depth: number | null;
+  workstations: string[];
+  bypassRecipes: string[];
+  deadEnd: boolean;
+  unobtainable: boolean;
+}
+
+export interface ProgressionEdge {
+  from: string;
+  to: string;
+  recipeId: string;
+  recipeType: string;
+  workstation: string;
+  alternative: boolean;
+}
+
+export interface ProgressionGraph {
+  nodes: ProgressionNode[];
+  edges: ProgressionEdge[];
+}

@@ -1,0 +1,14 @@
+{
+  "name": "lodestone",
+  "private": true,
+  "workspaces": ["protocol", "ide/server", "ide/web"],
+  "scripts": {
+    "dev": "bun run --parallel --filter '@lodestone/{server,web}' dev",
+    "typecheck": "tsc --noEmit",
+    "build": "bun run --filter @lodestone/web build"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "typescript": "~5.9.3"
+  }
+}

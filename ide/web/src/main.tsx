@@ -1,0 +1,614 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  PROTOCOL_VERSION, RELOAD_SCOPES, type InspectorEvent, type InspectorStatus, type Snapshot,
+  type SnapshotMetadata, type RegistryDetail, type ReloadScope,
+} from "@lodestone/protocol";
+import { Compare, getJson, snapshotLabel } from "./compare";
+import { Inspector, JsonPane, Scope, VisualEditor, editorModes, type EditorMode } from "./editor";
+import { LiveIcons, makeCatalog } from "./visuals";
+import { Explorer, Icon, QuickOpen, SearchPane, entryKey, entryName, namespace, registryKinds, registryLabels, type ExplorerKind } from "./workbench";
+import { postJson } from "./api";
+import { ModsAudit, Progression } from "./pack-views";
+import { WorkspaceDialog } from "./workspace";
+import { WorkspaceFile } from "./workspace-file";
+import { Overlay } from "./overlay";
+import { BlockstateEditor } from "./blockstate-editor";
+import { WorldData } from "./world-data";
+import "./style.css";
+import "./registry-views.css";
+import "./pack.css";
+
+interface EntryTab {
+  key: string;
+  kind: ExplorerKind;
+  id: string;
+  registry?: string;
+  mode: EditorMode;
+}
+
+type Panel = "pending" | "overlay" | "output" | "problems";
+const fileKey = "workspace-file";
+const compareKey = "compare";
+const toolLabels = { mods: "Mods & Audit", progression: "Progression", world: "World & Data" } as const;
+type ToolView = keyof typeof toolLabels;
+
+function isToolView(key: string): key is ToolView {
+  return Object.hasOwn(toolLabels, key);
+}
+
+function makeTab(kind: ExplorerKind, id: string, registry?: string): EntryTab {
+  return { key: entryKey(kind, id, registry), kind, id, registry, mode: "Visual" };
+}
+
+function defaultTab(snapshot: Snapshot) {
+  const recipe = snapshot.recipes.find(({ id }) => id === "kubejs:control_circuit") ?? snapshot.recipes[0];
+  if (recipe) return makeTab("recipes", recipe.id);
+  if (snapshot.items[0]) return makeTab("items", snapshot.items[0].id);
+  if (snapshot.tags[0]) return makeTab("tags", snapshot.tags[0].id, snapshot.tags[0].registry);
+  if (snapshot.blocks?.[0]) return makeTab("blocks", snapshot.blocks[0].id);
+}
+
+function describeEvent(event: InspectorEvent) {
+  switch (event.type) {
+    case "status":
+      return `Snapshot ${snapshotLabel(event.payload.snapshot)} · ${event.payload.connection === "live" ? "Live Bridge" : "Offline Cache"}`;
+    case "reload_started": return `Reload started · ${event.payload.scope}`;
+    case "reload_finished": return event.payload.success
+      ? `Reload complete · ${event.payload.scope}`
+      : `Reload failed · ${event.payload.scope} ${event.payload.errors.join(" ")}`;
+    case "registry_diff":
+      return `${registryLabels[event.payload.registry]} · +${event.payload.added.length} ~${event.payload.changed.length} −${event.payload.removed.length}`;
+    case "cli_output": return event.payload.message;
+    case "log_error": return event.payload.path ? `${event.payload.path} · ${event.payload.message}` : event.payload.message;
+  }
+}
+
+function App() {
+  const [status, setStatus] = useState<InspectorStatus>();
+  const [statusError, setStatusError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [snapshots, setSnapshots] = useState<SnapshotMetadata[]>([]);
+  const [snapshotData, setSnapshotData] = useState<Snapshot>();
+  const [snapshotError, setSnapshotError] = useState("");
+  const [detailData, setDetailData] = useState<{ key: string; detail?: RegistryDetail; error?: string }>();
+  const [tabState, setTabState] = useState<Record<string, { tabs: EntryTab[]; selected: string }>>({});
+  const [toolTabs, setToolTabs] = useState<ToolView[]>([]);
+  const [file, setFile] = useState<{ path: string; content: string; root: string; reloadScope?: ReloadScope }>();
+  const [fileActive, setFileActive] = useState(false);
+  const [fileDirty, setFileDirty] = useState(false);
+  const fileRequest = useRef(0);
+  const [tool, setTool] = useState<ToolView>();
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareActive, setCompareActive] = useState(false);
+  const [compareTitle, setCompareTitle] = useState("");
+  const [sidebar, setSidebar] = useState<"explorer" | "search">("explorer");
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 620);
+  const [inspectorOpen, setInspectorOpen] = useState(() => window.innerWidth > 620);
+  const [panel, setPanel] = useState<Panel>("pending");
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [modal, setModal] = useState<"bridge" | "freeze" | "quick">();
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [output, setOutput] = useState<{ time: string; message: string; error: boolean }[]>([]);
+  const activeId = status?.snapshot.id;
+  const snapshot = snapshotData?.metadata.id === activeId ? snapshotData : undefined;
+  const catalog = useMemo(() => makeCatalog(snapshot), [snapshot]);
+  const initial = snapshot && defaultTab(snapshot);
+  const workspace = (activeId && tabState[activeId]) || { tabs: initial ? [initial] : [], selected: initial?.key ?? "" };
+  const entry = workspace.tabs.find(({ key }) => key === workspace.selected);
+  const block = entry?.kind === "blocks" ? snapshot?.blocks?.find(({ id }) => id === entry.id) : undefined;
+  const selected = tool ?? (compareActive ? compareKey : fileActive ? fileKey : entry?.key);
+  const detailKey = JSON.stringify([activeId, entry?.key, revision]);
+  const detail = detailData?.key === detailKey ? detailData.detail : undefined;
+  const detailError = detailData?.key === detailKey ? detailData.error : undefined;
+  const version = status ? snapshotLabel(status.snapshot) : "";
+  const pending = status?.pendingChanges ?? [];
+  const live = status?.connection === "live";
+
+  async function openFile(path: string) {
+    if (path === file?.path) { focusTab(fileKey); return; }
+    if (fileDirty && !window.confirm("Discard changes to the open file?")) return;
+    const request = ++fileRequest.current;
+    setNotice("");
+    try {
+      const next = await getJson<NonNullable<typeof file>>(`/api/file?${new URLSearchParams({ path })}`);
+      if (request !== fileRequest.current) return;
+      setFile(next);
+      setFileDirty(false);
+      focusTab(fileKey);
+    } catch (error) {
+      if (request === fileRequest.current) setNotice((error as Error).message);
+    }
+  }
+
+  function log(message: string, error = false) {
+    const time = new Date().toLocaleTimeString();
+    setOutput((current) => [...current.slice(-199), { time, message, error }]);
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let socket: WebSocket;
+    let retry: ReturnType<typeof setTimeout>;
+    let receivedStatus = false;
+    function updateStatus(next: InspectorStatus) {
+      setStatus(next);
+      setStatusError("");
+      setRevision((value) => value + 1);
+    }
+    void getJson<InspectorStatus>("/api/status", controller.signal).then((next) => {
+      if (!receivedStatus && !controller.signal.aborted) {
+        updateStatus(next);
+        log(describeEvent({ type: "status", payload: next }));
+      }
+    }).catch(() => {
+      if (!receivedStatus && !controller.signal.aborted) setStatusError("Local server unavailable");
+    });
+
+    const events = new URL("/events", window.location.href);
+    events.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    function connect() {
+      socket = new WebSocket(events);
+      socket.onopen = () => log("Connected to the local event stream.");
+      socket.onmessage = ({ data }) => {
+        const event = JSON.parse(data) as InspectorEvent;
+        log(describeEvent(event), event.type === "log_error" || (event.type === "cli_output" && event.payload.stream === "stderr") || (event.type === "reload_finished" && !event.payload.success));
+        if (event.type === "status") {
+          receivedStatus = true;
+          updateStatus(event.payload);
+        }
+        if (event.type === "reload_started") setNotice("Reload in progress.");
+        if (event.type === "reload_finished")
+          setNotice(event.payload.success ? "Reload complete." : event.payload.errors.join(" ") || "Reload failed.");
+        if (event.type === "log_error") setNotice(event.payload.message);
+      };
+      socket.onclose = () => {
+        if (controller.signal.aborted) return;
+        log("Event stream closed. Reconnecting…");
+        setStatus((current) => current && { ...current, connection: "offline" });
+        retry = setTimeout(connect, 2000);
+      };
+    }
+    connect();
+    return () => { controller.abort(); clearTimeout(retry); socket.close(); };
+  }, []);
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setModal((current) => current === "quick" ? undefined : current ?? "quick");
+      }
+    };
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void getJson<SnapshotMetadata[]>("/api/snapshots", controller.signal).then(setSnapshots).catch(() => {
+      if (!controller.signal.aborted) setNotice("Could not load snapshots.");
+    });
+    if (activeId) {
+      setSnapshotError("");
+      void getJson<Snapshot>("/api/snapshot", controller.signal).then((next) => {
+        if (!controller.signal.aborted && next.metadata.id === activeId) setSnapshotData(next);
+      }).catch(() => {
+        if (!controller.signal.aborted) setSnapshotError("Could not load the snapshot.");
+      });
+    }
+    return () => controller.abort();
+  }, [activeId, revision]);
+
+  useEffect(() => {
+    if (!activeId || !entry || entry.kind === "blocks" || !entry.id) return;
+    const controller = new AbortController();
+    const params = entry.registry ? `?${new URLSearchParams({ registry: entry.registry })}` : "";
+    void getJson<RegistryDetail>(
+      `/api/registry/${entry.kind}/${encodeURIComponent(entry.id)}${params}`, controller.signal,
+    ).then((next) => {
+      if (!controller.signal.aborted) setDetailData({ key: detailKey, detail: next });
+    }).catch(() => {
+      if (!controller.signal.aborted) setDetailData({ key: detailKey, error: "Could not load entry details." });
+    });
+    return () => controller.abort();
+  }, [entry?.kind, entry?.id, entry?.registry, activeId, detailKey]);
+
+  function updateTabs(id: string, update: (current: typeof workspace) => typeof workspace) {
+    setTabState((current) => ({
+      ...current,
+      [id]: update(current[id] ?? (id === activeId ? workspace : { tabs: [], selected: "" })),
+    }));
+  }
+
+  function openTab(id: string, tab: EntryTab) {
+    updateTabs(id, (current) => ({
+      tabs: current.tabs.some(({ key }) => key === tab.key) ? current.tabs : [...current.tabs, tab],
+      selected: tab.key,
+    }));
+    setCompareActive(false);
+    setFileActive(false);
+    setTool(undefined);
+  }
+
+  const select = (kind: ExplorerKind, id: string, registry?: string) => {
+    if (activeId) {
+      openTab(activeId, makeTab(kind, id, registry));
+      if (window.innerWidth <= 620) {
+        setSidebarOpen(false);
+        setInspectorOpen(false);
+      }
+    }
+  };
+
+  function focusTab(key: string) {
+    setFileActive(key === fileKey);
+    if (key === fileKey) {
+      setTool(undefined);
+      setCompareActive(false);
+      return;
+    }
+    if (isToolView(key)) {
+      setToolTabs((tabs) => tabs.includes(key) ? tabs : [...tabs, key]);
+      setTool(key);
+      setCompareActive(false);
+      return;
+    }
+    setTool(undefined);
+    if (key === compareKey) {
+      setCompareOpen(true);
+      setCompareActive(true);
+    } else if (activeId) {
+      updateTabs(activeId, (current) => ({ ...current, selected: key }));
+      setCompareActive(false);
+    }
+  }
+
+  function closeTab(key: string) {
+    if (key === fileKey) {
+      if (fileDirty && !window.confirm("Discard changes to the open file?")) return;
+      fileRequest.current++;
+      setFile(undefined);
+      setFileDirty(false);
+      setFileActive(false);
+      return;
+    }
+    if (isToolView(key)) {
+      setToolTabs((tabs) => tabs.filter((tab) => tab !== key));
+      if (tool === key) setTool(toolTabs.find((tab) => tab !== key));
+      return;
+    }
+    if (key === compareKey) {
+      setCompareOpen(false);
+      setCompareActive(false);
+      return;
+    }
+    if (!activeId) return;
+    if (selected === key && workspace.tabs.length === 1 && compareOpen) setCompareActive(true);
+    updateTabs(activeId, (current) => {
+      const index = current.tabs.findIndex((tab) => tab.key === key);
+      const tabs = current.tabs.filter((tab) => tab.key !== key);
+      return { tabs, selected: current.selected === key ? (tabs[index] ?? tabs[index - 1])?.key ?? "" : current.selected };
+    });
+  }
+
+  function setMode(mode: EditorMode) {
+    if (activeId && entry) updateTabs(activeId, (current) => ({
+      ...current, tabs: current.tabs.map((tab) => tab.key === entry.key ? { ...tab, mode } : tab),
+    }));
+  }
+
+  async function switchSnapshot(id: string, tab?: EntryTab) {
+    setBusy(true);
+    setNotice("");
+    try {
+      if (id !== activeId) {
+        setStatus(await postJson<InspectorStatus>("/api/snapshots/active", { id }));
+      }
+      if (tab) openTab(id, tab);
+    } catch (error) {
+      setNotice((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitModal(value: string) {
+    await postJson("/api/snapshots", { versionLabel: value });
+    setNotice("Saved " + value.trim() + ".");
+    log("Saved snapshot " + value.trim() + ".");
+    setRevision((current) => current + 1);
+    setModal(undefined);
+  }
+
+  async function reload(scope: "CLIENT_ASSETS" | "SERVER_DATA") {
+    setBusy(true);
+    setNotice("Sending reload request.");
+    try {
+      const result = await postJson<{ success?: boolean; errors?: string[] } | undefined>("/api/reload", { scope });
+      if (result?.success !== undefined)
+        setNotice(result.success ? "Reload complete." : result.errors?.join(" ") || "Reload failed.");
+    } catch (error) {
+      setNotice((error as Error).message);
+      log((error as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function showSidebar(next: typeof sidebar, toggle = false) {
+    setSidebarOpen(!(toggle && sidebar === next && sidebarOpen));
+    setSidebar(next);
+    if (window.innerWidth <= 620) setInspectorOpen(false);
+  }
+
+  function showPending() {
+    setPanelOpen(!(panelOpen && panel === "pending"));
+    setPanel("pending");
+  }
+
+  const connection = statusError || (live ? "Live Bridge" : status ? "Offline Cache" : "Connecting");
+  const baseline = snapshots.find(({ versionLabel }) => versionLabel === "0.13.0") ??
+    snapshots.find(({ frozen }) => frozen) ?? snapshots[0];
+  const target = snapshots.find(({ versionLabel }) => versionLabel === "0.14.0-dev") ?? status?.snapshot;
+  const compareLabel = compareTitle || (baseline && target
+    ? `Compare: ${snapshotLabel(baseline)} → ${snapshotLabel(target)}` : "Compare Versions");
+  const commands = [
+    { name: "Show World & Data", run: () => focusTab("world") },
+    { name: "Show Explorer", run: () => showSidebar("explorer") },
+    { name: "Show Registry Search", run: () => showSidebar("search") },
+    ...(activeId && snapshots.length ? [{ name: "Compare Versions", run: () => focusTab(compareKey) }] : []),
+    { name: "Show Pending Changes", run: () => { setPanel("pending"); setPanelOpen(true); } },
+    { name: "Show Static Overlays", run: () => { setPanel("overlay"); setPanelOpen(true); } },
+    { name: "Show Bridge Output", run: () => { setPanel("output"); setPanelOpen(true); } },
+    { name: "Toggle Inspector", run: () => setInspectorOpen((value) => !value) },
+    ...(entry && !fileActive && !compareActive && !tool ? editorModes.map((mode) => ({ name: `Show ${mode} Editor`, run: () => setMode(mode) })) : []),
+  ];
+
+  return <LiveIcons.Provider value={live}><div className="workbench">
+    <header className="title-bar">
+      <div className="brand"><Icon name="brand" /><strong>Lodestone</strong>{version && <code>{version}</code>}</div>
+      <button className="command-button" onClick={() => setModal("quick")}><Icon name="search" />
+        <span>Search items, tags, recipes...</span><kbd>Ctrl+K</kbd></button>
+      <div className="title-actions">
+        <select aria-label="Active snapshot" title="Active snapshot" value={activeId ?? ""} disabled={busy || !snapshots.length}
+          onChange={(event) => void switchSnapshot(event.target.value)}>
+          {status && !snapshots.some(({ id }) => id === activeId) && <option value={activeId}>{version}</option>}
+          {!status && <option value="">Snapshots</option>}
+          {snapshots.map((item) => <option key={item.id} value={item.id}>{snapshotLabel(item)}{item.frozen ? " (frozen)" : ""}</option>)}
+        </select>
+        <button disabled={!activeId || busy} onClick={() => setModal("freeze")} title="Freeze snapshot">Freeze</button>
+        <button onClick={() => setModal("bridge")} title="Workspace settings"><span className={`status-dot ${live ? "live" : ""}`} />Workspace</button>
+        <button className="icon-button" aria-label="Toggle Inspector" aria-pressed={inspectorOpen}
+          title="Toggle Inspector" onClick={() => setInspectorOpen(!inspectorOpen)}><Icon name="inspector" /></button>
+        <button className="icon-button" aria-label="Toggle Bottom Panel" aria-pressed={panelOpen}
+          title="Toggle Bottom Panel" onClick={() => setPanelOpen(!panelOpen)}><Icon name="panel" /></button>
+      </div>
+    </header>
+    <div className="workspace">
+      <nav className="activity-bar" aria-label="Workbench views">
+        <button aria-label="Explorer" title="Explorer" aria-pressed={sidebarOpen && sidebar === "explorer"}
+          onClick={() => showSidebar("explorer", true)}><Icon name="explorer" /></button>
+        <button aria-label="Search" title="Search" aria-pressed={sidebarOpen && sidebar === "search"}
+          onClick={() => showSidebar("search", true)}><Icon name="search" /></button>
+        <button aria-label="Compare Versions" title="Compare Versions" aria-pressed={compareActive}
+          disabled={!activeId || !snapshots.length} onClick={() => focusTab(compareKey)}><Icon name="compare" /></button>
+        <button aria-label={`Pending Changes (${pending.length})`} title="Pending Changes"
+          aria-pressed={panelOpen && panel === "pending"} onClick={showPending}><Icon name="pending" />
+          {!!pending.length && <span className="activity-count">{pending.length}</span>}</button>
+        {(Object.keys(toolLabels) as ToolView[]).map((view) => <button key={view}
+          aria-label={toolLabels[view]} title={toolLabels[view]} aria-pressed={tool === view}
+          onClick={() => focusTab(view)}><Icon name={view} /></button>)}
+        <button aria-label="Workspace settings" title="Workspace settings" onClick={() => setModal("bridge")}><Icon name="bridge" /></button>
+      </nav>
+      <aside className="left-sidebar" aria-label="Registry navigation" hidden={!sidebarOpen}>
+        <div className="sidebar-heading">{sidebar === "explorer" ? "Explorer" : "Search"}</div>
+        <div className="sidebar-view" hidden={sidebar !== "explorer"}>
+          <Explorer snapshot={snapshot} active={selected} catalog={catalog} select={select}
+            loading={!!activeId && !snapshotError} error={snapshotError || statusError} />
+        </div>
+        {sidebar === "search" && <div className="sidebar-view">
+          <SearchPane key={activeId} activeId={activeId} revision={revision} catalog={catalog} select={select} />
+        </div>}
+      </aside>
+      <main className="editor-stack" aria-label="Editor workbench">
+        <div className="editor-tabs" aria-label="Open editors">
+          {workspace.tabs.map((tab) => <EditorTab key={tab.key} id={tab.key} icon={tab.kind}
+            label={entryName(tab.id)} title={tab.registry ? `${tab.id} · ${tab.registry}` : tab.id}
+            active={tab.key === selected} focus={focusTab} close={closeTab} />)}
+          {file && <EditorTab id={fileKey} icon="explorer" label={`${file.path.split("/").at(-1)}${fileDirty ? " •" : ""}`}
+            title={file.path} active={fileActive} focus={focusTab} close={closeTab} />}
+          {toolTabs.map((view) => <EditorTab key={view} id={view} icon={view} label={toolLabels[view]}
+            title={toolLabels[view]} active={tool === view} focus={focusTab} close={closeTab} />)}
+          {compareOpen && <EditorTab id={compareKey} icon="compare" label={compareLabel}
+            title={compareLabel} active={compareActive} focus={focusTab} close={closeTab} />}
+        </div>
+        <div className="editor-document" hidden={compareActive || !!tool || fileActive}>
+          {entry && <>
+            <div className="breadcrumb-bar">
+              <div className="crumbs" aria-label="Entry path"><span>{version}</span><Icon name="chevron" />
+                <span>{namespace(entry.id)}</span><Icon name="chevron" /><span>{entry.kind}</span>
+                <Icon name="chevron" /><span>{entryName(entry.id)}</span></div>
+              <div className="pills editor-modes" aria-label="Editor mode">
+                {editorModes.map((mode) => <button key={mode} aria-pressed={entry.mode === mode} onClick={() => setMode(mode)}>{mode}</button>)}
+              </div>
+            </div>
+            {entry.kind === "blocks"
+              ? block ? <BlockstateEditor key={JSON.stringify([activeId, entry.key])} block={block} mode={entry.mode}
+                visible={!compareActive && !tool && !fileActive} /> : <p className="pane-message">
+                  {snapshot ? "Block not found in this snapshot." : snapshotError || "Loading block…"}
+                </p>
+              : detail ? <div className={`editor-content mode-${entry.mode.toLowerCase()}`}>
+              {entry.mode !== "JSON" && <VisualEditor detail={detail} kind={entry.kind} catalog={catalog} select={select} />}
+              {entry.mode !== "Visual" && <JsonPane key={entry.key} entry={detail.entry} />}
+            </div> : <p className="pane-message" role={detailError ? "alert" : "status"}>{detailError ?? "Loading entry…"}</p>}
+          </>}
+          {!entry && <div className="empty-editor"><Icon name="brand" /><p>
+            {statusError || snapshotError || (!snapshot && "Loading snapshot…") || "Open an entry from Explorer or Quick Open."}
+          </p></div>}
+        </div>
+        {file && <div className="file-document" hidden={!fileActive}>
+          <WorkspaceFile key={JSON.stringify([file.root, file.path])} {...file} canReload={live && !!file.reloadScope}
+            onDirty={setFileDirty} />
+        </div>}
+        {tool === "mods" && <ModsAudit revision={revision} workspaceRevision={workspaceRevision} />}
+        {tool === "world" && <WorldData snapshot={snapshot} error={snapshotError || statusError} catalog={catalog} select={select} />}
+        {tool === "progression" && <Progression revision={revision} catalog={catalog} select={select} />}
+        {compareOpen && activeId && <div className="compare-document" hidden={!compareActive}>
+          <Compare snapshots={snapshots} activeId={activeId} revision={revision} onTitle={setCompareTitle}
+            onSelect={(id, kind, entryId, registry) => void switchSnapshot(id, makeTab(kind, entryId, registry))} />
+        </div>}
+      </main>
+      {inspectorOpen && <aside className="right-sidebar" aria-label="References and metadata">
+        <div className="sidebar-heading">References &amp; Metadata</div>
+        <div className="sidebar-scroll">
+          {detail && entry && entry.kind !== "blocks" && !compareActive && !tool && !fileActive
+            ? <Inspector detail={detail} kind={entry.kind} catalog={catalog} select={select} />
+            : <p className="pane-message">{compareActive ? "Open a changed entry to view its references." : "Select an entry to view its references."}</p>}
+        </div>
+      </aside>}
+    </div>
+    {panelOpen && <section className="bottom-panel" aria-label="Bottom Panel">
+      <div className="panel-tabs">
+        <button aria-pressed={panel === "pending"} onClick={() => setPanel("pending")}>Pending Changes <span>{pending.length}</span></button>
+        <button aria-pressed={panel === "overlay"} onClick={() => setPanel("overlay")}>Overlay</button>
+        <button aria-pressed={panel === "output"} onClick={() => setPanel("output")}>Bridge Output</button>
+        <button aria-pressed={panel === "problems"} onClick={() => setPanel("problems")}>Problems <span>{output.filter(({ error }) => error).length}</span></button>
+        <button className="icon-button panel-close" aria-label="Close Bottom Panel" title="Close Bottom Panel"
+          onClick={() => setPanelOpen(false)}><Icon name="close" /></button>
+      </div>
+      <div className="panel-body">
+        {panel === "pending" && <PendingChanges status={status} busy={busy} reload={reload} openFile={openFile} />}
+        {panel === "overlay" && <Overlay revision={revision} live={live} />}
+        {(panel === "output" || panel === "problems") && <BridgeOutput output={panel === "output" ? output : output.filter(({ error }) => error)}
+          empty={panel === "output" ? "Waiting for Bridge events." : "No problems reported."} />}
+      </div>
+    </section>}
+    <footer className="status-bar">
+      <span className="connection"><span className={`status-dot ${live ? "live" : ""}`} />{connection}</span>
+      {status && <><span>{version}</span><span>MC {status.snapshot.minecraftVersion}
+        {status.snapshot.loader && ` · ${status.snapshot.loader === "neoforge" ? "NeoForge" : "Fabric"}`}</span></>}
+      {status?.sample && <span>Sample</span>}
+      <span className="status-fill" />
+      {snapshot && <span className="registry-summary">{[...registryKinds, "blocks" as const].map((kind) =>
+        `${snapshot[kind]?.length ?? 0} ${kind === "blocks" ? "Blocks" : registryLabels[kind]}`).join(" · ")}</span>}
+      <span>{new Set(pending.map(({ scope }) => scope)).size} reload scopes</span>
+      <span>UTF-8</span><span>Protocol v{status?.snapshot.protocolVersion ?? PROTOCOL_VERSION}</span>
+    </footer>
+    {notice && <div className="notice" role="status">{notice}<button className="icon-button" aria-label="Dismiss message"
+      onClick={() => setNotice("")}><Icon name="close" /></button></div>}
+    {modal === "quick" && <QuickOpen close={() => setModal(undefined)} commands={commands}
+      activeId={activeId} revision={revision} catalog={catalog} select={select} />}
+    {modal === "freeze" && <ActionDialog close={() => setModal(undefined)} submit={submitModal} />}
+    {modal === "bridge" && <WorkspaceDialog close={() => setModal(undefined)}
+      onCommand={() => { setPanel("output"); setPanelOpen(true); }}
+      onSave={() => setWorkspaceRevision((value) => value + 1)}
+      onConnect={(next) => {
+        setStatus(next);
+        setCompareActive(false);
+        log(describeEvent({ type: "status", payload: next }));
+        setModal(undefined);
+      }} />}
+  </div></LiveIcons.Provider>;
+}
+
+function EditorTab({ id, icon, label, title, active, focus, close }: {
+  id: string; icon: ExplorerKind | "compare" | "explorer" | ToolView; label: string; title: string; active: boolean;
+  focus: (id: string) => void; close: (id: string) => void;
+}) {
+  const tab = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (active) tab.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active]);
+  return <div ref={tab} className={`editor-tab ${active ? "active" : ""}`}>
+    <button className="tab-focus" title={title} aria-current={active ? "true" : undefined} onClick={() => focus(id)}>
+      <Icon name={icon} /><span>{label}</span></button>
+    <button className="icon-button tab-close" title="Close editor" aria-label={`Close ${label}`} onClick={() => close(id)}>
+      <Icon name="close" /></button>
+  </div>;
+}
+
+function PendingChanges({ status, busy, reload, openFile }: {
+  openFile: (path: string) => Promise<void>;
+  status?: InspectorStatus; busy: boolean; reload: (scope: "CLIENT_ASSETS" | "SERVER_DATA") => Promise<void>;
+}) {
+  const [path, setPath] = useState("");
+  const changes = status?.pendingChanges ?? [];
+  const paths = (scope: ReloadScope) => changes.filter((change) => change.scope === scope);
+  return <>
+    <form className="open-workspace-file" onSubmit={(event) => {
+      event.preventDefault();
+      void openFile(path.trim());
+    }}>
+      <input aria-label="Workspace file path" placeholder="Relative file path" value={path} onChange={(event) => setPath(event.target.value)} />
+      <button disabled={!path.trim()}>Open File</button>
+    </form>
+    {!changes.length && <p className="pane-message">No pending changes.</p>}
+    {RELOAD_SCOPES.map((scope) => {
+      const group = paths(scope);
+      const canReload = status?.connection === "live" && (scope === "CLIENT_ASSETS" || scope === "SERVER_DATA");
+      if (!group.length && !canReload) return null;
+      return <section className="change-group" key={scope}>
+        <div className="change-heading"><Scope scope={scope} /><span>{group.length}</span>
+          {canReload && <button disabled={busy} onClick={() => void reload(scope)}>
+            {scope === "CLIENT_ASSETS" ? "Reload Client" : "Reload Server"}</button>}</div>
+        {group.length > 0 && <ul>{group.map(({ path }, index) => <li key={`${path}:${index}`}>{/\.jar$/i.test(path) ? <code>{path}</code> : <button onClick={() => void openFile(path)}><code>{path}</code></button>}</li>)}</ul>}
+      </section>;
+    })}
+  </>;
+}
+
+function BridgeOutput({ output, empty }: {
+  output: { time: string; message: string; error: boolean }[]; empty: string;
+}) {
+  const console = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  useEffect(() => {
+    const element = console.current;
+    if (element && follow.current) element.scrollTop = element.scrollHeight;
+  }, [output]);
+  return <div className="console" ref={console} onScroll={(event) => {
+    const element = event.currentTarget;
+    follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
+  }}>
+    {output.map(({ time, message, error }, index) => <div className={error ? "error-log" : ""} key={index}><time>{time}</time> {message}</div>)}
+    {!output.length && <p>{empty}</p>}
+  </div>;
+}
+
+function ActionDialog({ close, submit }: {
+  close: () => void; submit: (value: string) => Promise<void>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog ref={dialog} onClose={close} aria-labelledby="action-title">
+    <form onSubmit={async (event) => {
+      event.preventDefault();
+      const value = new FormData(event.currentTarget).get("value") as string;
+      setSaving(true);
+      setError("");
+      try {
+        await submit(value);
+      } catch (error) {
+        setError((error as Error).message);
+        setSaving(false);
+      }
+    }}>
+      <h2 id="action-title">Freeze Version</h2>
+      <label>Version label
+        <input required name="value" maxLength={80} placeholder="0.14.0" />
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <div className="dialog-actions">
+        <button type="button" onClick={close}>Cancel</button>
+        <button disabled={saving}>Freeze</button>
+      </div>
+    </form>
+  </dialog>;
+}
+
+createRoot(document.getElementById("root")!).render(<App />);

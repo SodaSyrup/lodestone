@@ -1,0 +1,32 @@
+mod:
+  id: lodestone_bridge
+  name: Lodestone Bridge
+  group: dev.sodasyrup.lodestone
+  version: "0.1.0"
+  description: In-game bridge for the Lodestone desktop IDE.
+  authors: SodaSyrup
+  license: All Rights Reserved
+  environment: "*"
+  homepage: https://github.com/SodaSyrup/lodestone
+  issues: https://github.com/SodaSyrup/lodestone/issues
+  sources: https://github.com/SodaSyrup/lodestone
+
+publish:
+  release_type: alpha
+  modrinth: ""
+  curseforge: ""
+
+loomx.loom_version: "1.17.21"
+
+"1.21.1":
+  deps.resource_pack_format: 34
+  deps.netty_version: "4.1.97.Final"
+  mod.mc_releases: ["1.21.1"]
+  mod.fabric_mc_range: "1.21.1"
+  mod.neoforge_mc_range: "[1.21.1]"
+  fabric:
+    deps:
+      fabric_loader: "0.19.3"
+      fabric_api: "0.116.19+1.21.1"
+  neoforge:
+    deps.neoforge_version: "21.1.268"

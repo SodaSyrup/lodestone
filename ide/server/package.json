@@ -1,0 +1,18 @@
+{
+  "name": "@lodestone/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch index.ts",
+    "start": "bun index.ts"
+  },
+  "dependencies": {
+    "@lodestone/protocol": "workspace:*",
+    "acorn": "^8.19.2",
+    "acorn-walk": "^8.3.5",
+    "yauzl": "^3.4.0"
+  },
+  "devDependencies": {
+    "@types/yauzl": "^3.4.0"
+  }
+}

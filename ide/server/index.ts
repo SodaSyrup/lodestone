@@ -1,0 +1,388 @@
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import type { InspectorEvent, InspectorStatus, ReloadRequest, WorkspaceConfig } from "@lodestone/protocol";
+import { sampleChanges, sampleMods, sampleSnapshots } from "./sample";
+import { BridgeClient } from "./bridge-client";
+import { versionDiff } from "./diff";
+import { isRegistryKind, RegistryStore } from "./store";
+
+import { dataDir, object, readJson, string, writeJson } from "./local-json";
+import { createPrismInstance, listPrismInstances } from "./prism";
+import { pakkuSummary, syncOverrides } from "./pakku";
+import { loadNotes, saveNote } from "./pack-meta";
+import { modAudit } from "./audit";
+import { progression } from "./progression";
+import { fileReloadScope, readWorkspaceFile, separatePack, workspaceRoot, writeWorkspaceFile } from "./files";
+import { WorkspaceWatcher } from "./watcher";
+import { analyzeOverlay, reconcileOverlay } from "./overlay";
+import { launchPrism, runPakku } from "./cli";
+
+const workspaceFile = resolve(dataDir, "workspace.json");
+const saved = object(readJson(workspaceFile));
+let workspace: WorkspaceConfig = {
+  packPath: string(saved.packPath) ?? null,
+  instancePath: string(Bun.env.LODESTONE_INSTANCE_PATH) ?? string(saved.instancePath) ?? null,
+  prismRoot: string(saved.prismRoot) ?? null,
+};
+
+function activeSnapshot() {
+  const snapshot = store.snapshot()!;
+  if (snapshot.metadata.id === "sample-1" && !snapshot.mods) return { ...snapshot, mods: sampleMods };
+  return snapshot;
+}
+
+const dbPath = Bun.env.LODESTONE_DB ?? resolve(import.meta.dir, "../../.lodestone/registry.sqlite");
+if (dbPath !== ":memory:") mkdirSync(dirname(dbPath), { recursive: true });
+const store = new RegistryStore(dbPath, sampleSnapshots);
+const dist = resolve(import.meta.dir, "../web/dist");
+let bridge: BridgeClient | undefined;
+let connecting = false;
+let refresh = Promise.resolve();
+let workspaceGeneration = 0;
+const watcher = new WorkspaceWatcher(
+  () => publish(),
+  (message) => publish({ type: "log_error", payload: { message } }),
+);
+let reconciliationIssues: string[] = [];
+
+function overlay() {
+  return analyzeOverlay(workspace, { ...store.header()!, items: store.list("items") });
+}
+
+function cliOutput(message: string, stream: "stdout" | "stderr") {
+  publish({ type: "cli_output", payload: { message, stream } });
+}
+
+async function reloadBridge(client: BridgeClient, scope: ReloadRequest["scope"], syncedOverrides = false) {
+  const changes = watcher.capture(scope);
+  const generation = workspaceGeneration;
+  const result = await client.reload({ requestId: crypto.randomUUID(), scope });
+  if (result.status >= 200 && result.status < 300) {
+    const payload = JSON.parse(result.body || "{}");
+    if (payload.success === true && workspaceGeneration === generation && bridge === client) {
+      if (!separatePack(workspace)) watcher.markApplied(changes);
+      else if (syncedOverrides) watcher.markApplied(new Map(
+        [...changes].filter(([path]) => path.startsWith("overrides/")),
+      ));
+      publish();
+    }
+  }
+  return result;
+}
+
+function status(): InspectorStatus {
+  const snapshot = store.header()!.metadata;
+  const sample = snapshot.id === "sample-1" || sampleSnapshots.some(({ metadata }) => metadata.id === snapshot.id);
+  return { connection: bridge?.live ? "live" : "offline", sample, snapshot, pendingChanges: workspaceRoot(workspace) ? watcher.changes : sampleChanges };
+}
+
+function publish(event: InspectorEvent = { type: "status", payload: status() }) {
+  server.publish("inspector", JSON.stringify(event));
+}
+
+async function connectBridge(instancePath: string) {
+  if (connecting) throw new Error("A bridge connection is already in progress.");
+  connecting = true;
+  let next: BridgeClient | undefined;
+  try {
+    const client = await BridgeClient.fromPath(instancePath);
+    next = client;
+    const generation = workspaceGeneration;
+    const previous = store.header(client.snapshotId);
+    const predictions = previous
+      ? (await analyzeOverlay(workspace, { ...previous, items: store.list("items", client.snapshotId) })).summary.virtualItems
+      : [];
+    const snapshot = await client.snapshot();
+    await client.connect((event) => {
+      if (bridge !== client) return;
+      publish(event);
+      if (event.type === "registry_diff" || (event.type === "reload_finished" && event.payload?.success)) {
+        refresh = refresh.then(async () => {
+          if (bridge !== client || !client.live) return;
+          const snapshot = await client.snapshot();
+          if (bridge !== client) return;
+          store.save(snapshot);
+          publish();
+        }).catch(() => publish({ type: "log_error", payload: { message: "Could not refresh the live snapshot." } }));
+      }
+    }, () => {
+      if (bridge === client) publish();
+    });
+    store.save(snapshot);
+    store.activate(snapshot.metadata.id);
+    bridge?.close();
+    bridge = client;
+    if (generation === workspaceGeneration) reconciliationIssues = reconcileOverlay(predictions, snapshot);
+    publish();
+  } catch (error) {
+    next?.close();
+    throw error;
+  } finally {
+    connecting = false;
+  }
+}
+
+function failure(error: string, status = 400) {
+  return Response.json({ error }, { status });
+}
+
+async function post(request: Request, path: string) {
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return failure("Expected a JSON object.");
+  if (path === "/api/workspace") {
+    const updated = { ...workspace };
+    for (const key of ["packPath", "instancePath", "prismRoot"] as const) {
+      if (!Object.hasOwn(body, key)) continue;
+      const value = body[key];
+      if (value !== null && (typeof value !== "string" || value.includes("\0"))) {
+        return failure("Enter valid workspace paths.");
+      }
+      const path = string(value);
+      updated[key] = path ? resolve(path) : null;
+    }
+    writeJson(workspaceFile, updated);
+    const rootChanged = workspaceRoot(workspace) !== workspaceRoot(updated);
+    if (workspace.packPath !== updated.packPath || workspace.instancePath !== updated.instancePath) {
+      reconciliationIssues = [];
+      workspaceGeneration++;
+    }
+    workspace = updated;
+    if (rootChanged) watcher.start(workspaceRoot(workspace));
+    publish();
+    return Response.json(workspace);
+  }
+  if (path === "/api/file") {
+    const { path: file, content, original, syncAndReload } = body;
+    if (syncAndReload !== undefined && typeof syncAndReload !== "boolean") {
+      return failure("Invalid sync and reload option.");
+    }
+    const scope = fileReloadScope(workspace, file);
+    const client = bridge;
+    if (syncAndReload && (!client?.live || !scope)) {
+      return failure("Sync and reload requires a live bridge and a file that supports live reload.", 409);
+    }
+    writeWorkspaceFile(workspace, file, content, original, body.root);
+    if (!syncAndReload || !client || !scope) {
+      return Response.json({ saved: true });
+    }
+    try {
+      const syncedOverrides = separatePack(workspace);
+      if (syncedOverrides) syncOverrides(workspace);
+      const result = await reloadBridge(client, scope, syncedOverrides);
+      const payload = JSON.parse(result.body || "{}");
+      return Response.json({ saved: true, reloaded: payload.success === true,
+        reloadError: payload.success === true ? undefined : payload.errors?.join(" ") || "Reload failed." });
+    } catch (error) {
+      return Response.json({ saved: true, reloaded: false, reloadError: (error as Error).message });
+    }
+  }
+  if (path === "/api/overlay/reconcile") {
+    if (!bridge?.live) return failure("The bridge is offline.", 409);
+    const client = bridge;
+    const generation = workspaceGeneration;
+    const [result, snapshot] = await Promise.all([overlay(), client.snapshot()]);
+    if (client !== bridge || generation !== workspaceGeneration) return failure("The workspace or bridge changed.", 409);
+    reconciliationIssues = reconcileOverlay(result.predictions, snapshot);
+    publish();
+    return Response.json({ reconciliationIssues: [...result.summary.reconciliationIssues, ...reconciliationIssues] });
+  }
+  if (path === "/api/cli/prism/launch") {
+    const result = await launchPrism(workspace, body, cliOutput);
+    return Response.json(result, { status: "running" in result ? 202 : 200 });
+  }
+  if (path === "/api/cli/pakku") {
+    if (cliRunning) return failure("A command is already running.", 409);
+    cliRunning = true;
+    try {
+      return Response.json(await runPakku(workspace, body, cliOutput));
+    } finally {
+      cliRunning = false;
+    }
+  }
+  if (path === "/api/workspace/sync-overrides") return Response.json(syncOverrides(workspace));
+  if (path === "/api/prism/instances") {
+    return Response.json(await createPrismInstance(workspace.prismRoot, body), { status: 201 });
+  }
+  if (path === "/api/notes") return Response.json(saveNote(workspace.packPath, body));
+  if (path === "/api/snapshots/active") {
+    if (typeof body.id !== "string") return failure("Enter a snapshot ID.");
+    if (!store.activate(body.id)) return failure("Snapshot not found.", 404);
+    publish();
+    return Response.json(status());
+  }
+  if (path === "/api/snapshots") {
+    const versionLabel = typeof body.versionLabel === "string" ? body.versionLabel.trim() : "";
+    if (!versionLabel || versionLabel.length > 80 || /[\x00-\x1f]/.test(versionLabel)) {
+      return failure("Enter a version label from 1 to 80 characters.");
+    }
+    if (store.snapshots().some((snapshot) => snapshot.versionLabel === versionLabel)) {
+      return failure("This version label already exists.", 409);
+    }
+    const source = activeSnapshot();
+    const metadata = { ...source.metadata, id: crypto.randomUUID(), versionLabel, frozen: true,
+      parentSnapshotId: source.metadata.id, capturedAt: new Date().toISOString() };
+    store.save({ ...source, metadata });
+    publish();
+    return Response.json(metadata, { status: 201 });
+  }
+  if (path === "/api/bridge/connect") {
+    if (typeof body.instancePath !== "string" || !body.instancePath.trim() || body.instancePath.includes("\0")) {
+      return failure("Enter a Minecraft instance path.");
+    }
+    try {
+      await connectBridge(body.instancePath.trim());
+      return Response.json(status());
+    } catch {
+      return failure("Could not connect. Check the instance path and make sure Minecraft is running.", 502);
+    }
+  }
+  if (path === "/api/reload") {
+    if (body.scope !== "CLIENT_ASSETS" && body.scope !== "SERVER_DATA") return failure("Invalid reload scope.");
+    if (!bridge?.live) return failure("The bridge is offline.", 409);
+    try {
+      const result = await reloadBridge(bridge, body.scope);
+      return new Response(result.body || null, {
+        status: result.status, headers: { "Content-Type": result.type ?? "application/json" },
+      });
+    } catch {
+      return failure("Could not send reload to the bridge.", 502);
+    }
+  }
+  return failure("Route not found.", 404);
+}
+
+function readInteger(url: URL, name: string, fallback: number, min: number, max: number) {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return fallback;
+  if (!/^\d+$/.test(raw)) return;
+  const value = Number(raw);
+  if (value >= min && value <= max) return value;
+}
+
+let cliRunning = false;
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: Number(Bun.env.LODESTONE_PORT ?? 4001),
+  async fetch(request, server) {
+    const url = new URL(request.url);
+    if (!["127.0.0.1", "localhost"].includes(url.hostname)) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    const origin = request.headers.get("Origin");
+    if (origin && origin !== url.origin) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    if (request.method === "POST") {
+      try {
+        if (url.pathname.startsWith("/api/cli/") || url.pathname === "/api/reload" || url.pathname === "/api/file") {
+          server.timeout(request, 0);
+        }
+        return await post(request, url.pathname);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return failure("A folder with this name already exists.", 409);
+        return failure(error instanceof Error ? error.message : "Could not complete the request.");
+      }
+    }
+    if (request.method !== "GET") {
+      return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, POST" } });
+    }
+    if (url.pathname === "/events") {
+      if (server.upgrade(request)) return;
+      return new Response("WebSocket upgrade required", { status: 426 });
+    }
+    try {
+      if (url.pathname === "/api/file") return Response.json(readWorkspaceFile(workspace, url.searchParams.get("path")));
+      if (url.pathname === "/api/overlay") {
+        const { summary } = await overlay();
+        summary.reconciliationIssues.push(...reconciliationIssues);
+        return Response.json(summary);
+      }
+      if (url.pathname === "/api/icon") {
+        const item = url.searchParams.get("item");
+        if (!bridge?.live || !item) return failure("Icon not found.", 404);
+        try {
+          return await bridge.icon(item);
+        } catch {
+          return failure("Icon not found.", 404);
+        }
+      }
+      if (url.pathname === "/api/workspace") return Response.json(workspace);
+      if (url.pathname === "/api/prism/instances") return Response.json(listPrismInstances(workspace.prismRoot));
+      if (url.pathname === "/api/pakku") return Response.json(pakkuSummary(workspace.packPath));
+      if (url.pathname === "/api/notes") return Response.json(loadNotes(workspace.packPath));
+      if (url.pathname === "/api/mods/audit") return Response.json(modAudit(
+        activeSnapshot(), pakkuSummary(workspace.packPath), loadNotes(workspace.packPath),
+      ));
+      if (url.pathname === "/api/progression") return Response.json(progression(activeSnapshot()));
+    } catch (error) {
+      return failure(error instanceof Error ? error.message : "Could not read workspace data.");
+    }
+    if (url.pathname === "/api/status") return Response.json(status());
+    if (url.pathname === "/api/snapshots") return Response.json(store.snapshots());
+    if (url.pathname === "/api/diff") {
+      const base = store.snapshot(url.searchParams.get("base") ?? "");
+      const target = store.snapshot(url.searchParams.get("target") ?? "");
+      if (!base || !target) return failure("Snapshot not found.", 404);
+      return Response.json(versionDiff(base, target));
+    }
+    if (url.pathname === "/api/catalog") {
+      const id = url.searchParams.get("id") ?? store.activeId;
+      if (!store.header(id)) return failure("Snapshot not found.", 404);
+      return Response.json({ items: store.list("items", id), tags: store.list("tags", id) });
+    }
+    if (url.pathname === "/api/snapshot") return Response.json(activeSnapshot());
+
+    if (url.pathname === "/api/registry/recipe-types") {
+      const prefix = url.searchParams.get("q") ?? "";
+      const limit = readInteger(url, "limit", 30, 1, 200);
+      if (prefix.length > 200 || limit === undefined) return failure("Invalid completion parameters.");
+      return Response.json({ entries: store.recipeTypes(prefix, limit) });
+    }
+    const route = /^\/api\/registry\/([^/]+)(?:\/([^/]+))?$/.exec(url.pathname);
+    if (route && isRegistryKind(route[1])) {
+      const [, kind, encodedId] = route;
+      if (encodedId) {
+        let id: string;
+        try {
+          id = decodeURIComponent(encodedId);
+        } catch {
+          return Response.json({ error: "Invalid entry ID" }, { status: 400 });
+        }
+        const detail = store.detail(kind, id, url.searchParams.get("registry") ?? undefined);
+        return detail ? Response.json(detail) : Response.json({ error: "Entry not found" }, { status: 404 });
+      }
+      const limit = readInteger(url, "limit", 50, 1, 200);
+      const offset = readInteger(url, "offset", 0, 0, Number.MAX_SAFE_INTEGER - 200);
+      const query = url.searchParams.get("q") ?? "";
+      if (query.length > 200 || limit === undefined || offset === undefined) {
+        return Response.json({ error: "Invalid search parameters" }, { status: 400 });
+      }
+      const entries = url.searchParams.get("completion") === "true" && (kind === "items" || kind === "tags")
+        ? store.complete(kind, query, limit + 1)
+        : store.search(kind, query, limit + 1, offset);
+      return Response.json({ entries: entries.slice(0, limit), hasMore: entries.length > limit });
+    }
+    if (url.pathname === "/" || /^\/assets\/[\w.-]+$/.test(url.pathname)) {
+      const file = Bun.file(resolve(dist, url.pathname === "/" ? "index.html" : url.pathname.slice(1)));
+      if (await file.exists()) return new Response(file);
+    }
+    return failure("Route not found.", 404);
+  },
+  websocket: {
+    open(socket) {
+      socket.subscribe("inspector");
+      socket.send(JSON.stringify({ type: "status", payload: status() }));
+    },
+    message() {},
+  },
+});
+
+watcher.start(workspaceRoot(workspace));
+
+console.log(`Lodestone server listening at ${server.url}`);
+
+if (Bun.env.LODESTONE_INSTANCE_PATH) {
+  void connectBridge(Bun.env.LODESTONE_INSTANCE_PATH).catch(() => {
+    console.warn("Could not connect to the bridge from LODESTONE_INSTANCE_PATH.");
+  });
+}
