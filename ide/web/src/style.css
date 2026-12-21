@@ -1350,7 +1350,7 @@ dialog form, dialog label { display: grid; gap: 8px; }
   padding: 10px;
   overflow: auto;
 }
-.handbook-sidebar fieldset, .handbook-editor fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); }
+.handbook-sidebar fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); }
 .handbook-sidebar label { display: flex; align-items: center; gap: 5px; padding-block: 4px; }
 .handbook-sidebar input[type=checkbox] { accent-color: var(--accent); }
 .handbook-tree { flex: 1; min-height: 70px; overflow: auto; overflow-wrap: anywhere; }
@@ -1369,8 +1369,8 @@ dialog form, dialog label { display: grid; gap: 8px; }
   background: var(--active);
   color: var(--accent);
 }
-.handbook-editor fieldset { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); border: 0; padding: 4px; }
-.handbook-editor fieldset > button { justify-self: start; }
+.handbook-body { min-width: 0; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); border: 0; padding: 4px; }
+.handbook-body > button { justify-self: start; }
 .handbook-actions, .handbook-requirement { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
 .handbook-pill { border-radius: 20px; padding-inline: 12px; }
 .handbook-json { min-height: 360px; font: 13px/1.5 var(--mono); background: var(--canvas); }
@@ -1380,30 +1380,27 @@ dialog form, dialog label { display: grid; gap: 8px; }
 .handbook-requirement input[list] { flex: 2 1 190px; }
 .handbook-requirement input[type=number] { flex: 0 1 62px; }
 .handbook-editor [role=alert], .handbook-sidebar [role=alert] { color: var(--removed); overflow-wrap: anywhere; }
+.handbook-stage { display: flex; justify-content: center; width: 100%; }
 .handbook-book {
   position: relative;
   width: min(100%, 840px);
-  aspect-ratio: 335 / 220;
-  margin: 0 auto;
-  container-type: inline-size;
   background: transparent;
-  border: none;
-  box-shadow: none;
   color: #3b2a1a;
+  line-height: 1.35;
 }
 .handbook-book-fallback {
+  aspect-ratio: 335 / 220;
   background: linear-gradient(90deg, #d6af75, #fae9c2 6%, #f6dfb4 46%, #c29860 50%, #f6dfb4 54%, #fae9c2 94%, #d6af75);
 }
 .handbook-book-fallback .handbook-texture-bg { display: none; }
 .handbook-texture-bg, .handbook-texture-overlay {
-  position: absolute;
-  inset: 0;
   width: 100%;
-  height: 100%;
   image-rendering: pixelated;
   pointer-events: none;
+  user-select: none;
 }
-.handbook-texture-overlay { z-index: 1; }
+.handbook-texture-bg { display: block; height: auto; }
+.handbook-texture-overlay { position: absolute; inset: 0; height: 100%; z-index: 1; }
 .handbook-page-left, .handbook-page-right {
   position: absolute;
   top: 15.9%;
@@ -1413,37 +1410,38 @@ dialog form, dialog label { display: grid; gap: 8px; }
   display: flex;
   flex-direction: column;
   z-index: 2;
-  gap: .6cqw;
-  font: 2.45cqw/1.3 Georgia, serif;
+  gap: 4px;
+  font: 13px/1.35 Georgia, serif;
   word-break: break-word;
   overflow-wrap: anywhere;
 }
 .handbook-page-left { left: 14.3%; width: 32.2%; }
-.handbook-page-right { left: 52.5%; width: 31.6%; animation: handbook-turn .16s ease-out; }
-@keyframes handbook-turn { from { opacity: .5; transform: translateX(1%); } }
+.handbook-page-right { left: 52.5%; width: 31.6%; }
 .handbook-book :is(input, textarea, button:not(.slot)) {
   background: transparent;
   color: inherit;
   border: 0;
   border-radius: 0;
   box-shadow: none;
-  padding: .3cqw;
+  padding: 2px;
   text-align: left;
   min-width: 0;
+  font: inherit;
   outline-color: #865832;
 }
 .handbook-book :is(input, textarea)::placeholder { color: #806448; }
 .handbook-book button:not(.slot):hover:not(:disabled), .handbook-book button[aria-current=true] {
   background: #9562291a;
   text-decoration: underline;
-  text-underline-offset: .4cqw;
+  text-underline-offset: 3px;
 }
-.handbook-book h3, .handbook-book input.handbook-title { font: bold 3.4cqw/1.2 Georgia, serif; }
+.handbook-book h3, .handbook-book input.handbook-title { font: bold 19px/1.2 Georgia, serif; }
 .handbook-book h3 { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .handbook-book section > button { flex-shrink: 0; margin-top: auto; align-self: flex-start; font-weight: bold; }
 .handbook-book section + section > button { align-self: flex-end; }
 .handbook-index, .handbook-book textarea { flex: 1; min-height: 0; overflow-y: auto; resize: none; }
-.handbook-index strong { display: block; border-bottom: 1px solid #86583266; margin-block: .7cqw; font-size: 2.1cqw; }
+.handbook-book input[aria-label="Subcategory"] { font-size: 12px; }
+.handbook-index strong { display: block; border-bottom: 1px solid #86583266; margin-block: 4px; font-size: 12px; }
 .handbook-index button { display: block; width: 100%; }
 .handbook-book-reqs {
   flex-shrink: 0;
@@ -1452,7 +1450,7 @@ dialog form, dialog label { display: grid; gap: 8px; }
   display: flex;
   flex-direction: column;
   gap: 4px;
-  --slot: min(18px, 3.8cqw);
+  --slot: 18px;
 }
 .handbook-book-reqs > div {
   display: flex;
