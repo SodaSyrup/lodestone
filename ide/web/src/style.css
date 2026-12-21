@@ -796,15 +796,10 @@ dialog form, dialog label { display: grid; gap: 8px; }
 .pakku-controls > p { margin: 0; }
 .pakku-controls .pakku-add { flex-wrap: nowrap; }
 .pakku-controls .pakku-add input { width: auto; flex: 1; }
-.pakku-sidebar-scroll { padding: 8px; }
-.pakku-filters, .pakku-projects, .pakku-project-info { display: grid; gap: 6px; }
+.pakku-filters, .pakku-project-actions, .mod-project-row { display: grid; gap: 6px; }
 .pakku-filters .pills { flex-wrap: wrap; }
 .pakku-filters .pills button { padding-inline: 3px; font-size: 11px; }
 .pakku-filters .pills > span { min-width: 26px; font-size: 11px; color: var(--muted); }
-.pakku-project { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.pakku-project-info { min-width: 0; overflow-wrap: anywhere; }
-.pakku-project-info > small { color: var(--muted); }
-
 .platform-check { align-items: center; }
 .platform-check small { color: var(--muted); }
 .platform-link { color: inherit; white-space: nowrap; text-decoration: none; }
@@ -840,6 +835,9 @@ dialog form, dialog label { display: grid; gap: 8px; }
   overflow: hidden;
   margin: 4px 0 0;
 }
-.mod-sidebar-entry { position: relative; }
-.mod-sidebar-entry:has(> .platform-link) > button { padding-right: 95px; }
-.mod-sidebar-entry > .platform-link { position: absolute; top: 5px; right: 7px; }
+.mod-project-row {
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.pakku-project-actions .prism-actions { align-items: center; }

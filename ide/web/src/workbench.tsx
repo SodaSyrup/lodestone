@@ -15,7 +15,6 @@ const paths = {
   git: "M5 5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm8-11a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM5 5v8m8-7c0 6-8 2-8 7",
   compare: "M6 3v12m-3-9 3-3 3 3m3 9V3m-3 9 3 3 3-3",
   mods: "M3 3h5v5H3z M10 3h5v5h-5z M3 10h5v5H3z M10 10h5v5h-5z",
-  pakku: "M2 5h14v10H2z M2 5l2-3h10l2 3M7 5v4h4V5m-6 7h3",
   progression: "M2 7h4v4H2z M12 2h4v4h-4z M12 12h4v4h-4z M6 9h3V4h3m-3 5v5h3",
   pending: "M3 5h12v10H3z M6 2h6v3m-6 4h6m-6 3h4",
   bridge: "M7 2v4m4-4v4M5 6h8v3a4 4 0 0 1-8 0zm4 7v4",

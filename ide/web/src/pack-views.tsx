@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import type { ModAuditEntry, ModUpdateEntry, PackNoteEntry, PlatformUpdatesResponse, ProgressionGraph } from "@lodestone/protocol";
+import type { ModAuditEntry, ModUpdateEntry, PackNoteEntry, PakkuProject, ProgressionGraph } from "@lodestone/protocol";
 import { getJson } from "./compare";
-import { PlatformLink } from "./pakku-panel";
+import { ModrinthSearch, PakkuProjectActions, pakkuProjectSide, pakkuProjectType, pakkuSides, pakkuTypes,
+  type PakkuControls } from "./pakku-panel";
 import { postJson } from "./api";
 import { Slot, type SelectEntry, type VisualCatalog } from "./visuals";
 
@@ -28,18 +29,19 @@ function hue(value: string) {
 }
 
 function AuditUpdateBadge({ update, updateStrategy }: { update?: ModUpdateEntry; updateStrategy?: string }) {
-  if (!update) return null;
-  if (updateStrategy === "NONE" || update.status === "pinned") {
+  if (updateStrategy === "NONE" || update?.status === "pinned") {
     return <span className="change-badge platform-pinned">Pinned</span>;
   }
-  if (update.status === "update_available") return <span className="change-badge platform-update-badge">Update available</span>;
+  if (update?.status === "update_available") return <span className="change-badge platform-update-badge">Update available</span>;
   return null;
 }
 
-export function ModCard({ entry, onSave, update }: {
-  entry: ModAuditEntry; onSave: () => void; update?: ModUpdateEntry;
+export function ModCard({ entry, onSave, pakku }: {
+  entry: ModAuditEntry; onSave: () => void; pakku: PakkuControls;
 }) {
   const { mod, side, source, note, customTags, requiredBy, isLibrary, isOrphanLibrary } = entry;
+  const project = pakku.summary?.detected
+    ? pakku.summary.projects.find(({ id }) => id === entry.pakkuProjectId) : undefined;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -50,16 +52,19 @@ export function ModCard({ entry, onSave, update }: {
       <div><h3>{mod.name}</h3><code>{mod.id}</code></div>
     </header>
     <div className="pack-chips">
-      {side && <span>{side}</span>}
+      {project ? <span>{pakkuProjectSide(project)}</span> : side && <span>{side}</span>}
       {mod.version && <span>{mod.version}</span>}
       {source && <span>{source}</span>}
-      <AuditUpdateBadge update={update} updateStrategy={entry.updateStrategy} />
-      {update?.projectUrl && <PlatformLink platform={update.platform} url={update.projectUrl} />}
       {isLibrary && !customTags.some((tag) => tag.toLowerCase() === "library") && <span>Library</span>}
       {isOrphanLibrary && <span className="pack-warning">Orphan library</span>}
       {customTags.map((tag) => <span className="custom-tag" key={tag}
         style={{ "--tag-hue": hue(tag) } as CSSProperties}>{tag}</span>)}
     </div>
+    {project && <>
+      <PakkuProjectActions pakku={pakku} project={project} />
+      {pakku.error && <p className="pack-error" role="alert">{pakku.error}</p>}
+      {pakku.message && <p role="status">{pakku.message}</p>}
+    </>}
     {!!requiredBy.length && <div className="pack-chips"><small>Required by</small>
       {requiredBy.map((id) => <code key={id}>{id}</code>)}</div>}
     {note && !editing && <p className="mod-note">{note}</p>}
@@ -91,41 +96,115 @@ export function useModAudit(revision: number, workspaceRevision: number, enabled
   return { entries, error, onSave: () => setUpdates((value) => value + 1) };
 }
 
-export function ModsSidebar({ entries, error, open, updates }: {
-  entries?: ModAuditEntry[]; error?: string; updates: PlatformUpdatesResponse | null; open: (id: string, name: string) => void;
+function FilterPills({ label, options, selected, select }: {
+  label: string;
+  options: string[];
+  selected: string;
+  select: (value: string) => void;
+}) {
+  return <div className="pills" role="group" aria-label={label}>
+    <span>{label}</span>
+    {["All", ...options].map((value) => <button key={value} type="button" aria-pressed={selected === value}
+      onClick={() => select(value)}>{value}</button>)}
+  </div>;
+}
+
+export function ModsSidebar({ entries, error, open, pakku }: {
+  entries?: ModAuditEntry[]; error?: string; pakku: PakkuControls; open: (id: string, name: string) => void;
 }) {
   const [filter, setFilter] = useState("");
+  const [side, setSide] = useState("All");
+  const [type, setType] = useState("All");
+  const [updateFilter, setUpdateFilter] = useState("All");
+  const { summary, updates, busy, checkingUpdates, checkUpdates, updateError, run, command } = pakku;
+  const projects = summary?.detected ? summary.projects : [];
+  const projectsById = new Map(projects.map((project) => [project.id, project]));
+  const auditedProjects = new Set(entries?.map(({ pakkuProjectId }) => pakkuProjectId));
   const query = filter.trim().toLowerCase();
-  const matches = entries?.filter(({ mod, side, source, customTags, note }) =>
-    [mod.id, mod.name, mod.version, side, source, note, ...customTags].some((value) => value?.toLowerCase().includes(query)));
   const orphanCount = entries?.filter(({ isOrphanLibrary }) => isOrphanLibrary).length ?? 0;
+
+  function matchesFilters(project?: PakkuProject, auditSide?: string) {
+    if (!summary?.detected) return true;
+    const update = project && updates?.entries[project.id];
+    const pinned = project?.updateStrategy === "NONE" || update?.status === "pinned";
+    const projectSide = project ? pakkuProjectSide(project) : auditSide?.toUpperCase();
+    return (side === "All" || side === projectSide)
+      && (type === "All" || type === (project ? pakkuProjectType(project) : "MOD"))
+      && (updateFilter !== "Updates" || (!pinned && update?.status === "update_available"))
+      && (updateFilter !== "Pinned" || pinned);
+  }
+
+  function matchesSearch(values: (string | undefined)[], project?: PakkuProject) {
+    return !query || [...values, project?.id, project?.name, project?.fileName, project?.version,
+      project?.modrinthSlug, project?.curseforgeSlug].some((value) => value?.toLowerCase().includes(query));
+  }
+
+  const mods = entries?.flatMap((entry) => {
+    const { mod, side, source, customTags, note, pakkuProjectId } = entry;
+    const project = pakkuProjectId ? projectsById.get(pakkuProjectId) : undefined;
+    const searchSide = project ? pakkuProjectSide(project) : side;
+    return matchesFilters(project, side) && matchesSearch([mod.id, mod.name, mod.version, searchSide, source, note, ...customTags], project)
+      ? [{ entry, project }] : [];
+  });
+  const otherProjects = projects.filter((project) => !auditedProjects.has(project.id)
+    && matchesFilters(project) && matchesSearch([pakkuProjectSide(project), pakkuProjectType(project)], project));
+
   return <>
     <div className="sidebar-controls">
-      <input type="search" aria-label="Filter mods" placeholder="Filter mods or tags" value={filter}
+      <input type="search" aria-label="Filter mods or tags" placeholder="Filter mods or tags" value={filter}
         onChange={(event) => setFilter(event.target.value)} />
     </div>
     <div className="sidebar-scroll">
+      {summary?.detected && <div className="sidebar-controls pakku-controls">
+        <div className="prism-actions platform-check">
+          <button disabled={busy || checkingUpdates || !summary.hasLockfile} onClick={() => void checkUpdates()}>
+            {checkingUpdates ? "Checking updates…" : "Check Updates"}
+          </button>
+          {updates && <span className={`change-badge${updates.updateCount ? " platform-update-badge" : ""}`}>{updates.updateCount} updates</span>}
+          <small role="status">{updates ? `Last checked ${new Date(updates.checkedAt).toLocaleString()}` : "No update check yet"}</small>
+        </div>
+        {pakku.error && <p className="pack-error" role="alert">{pakku.error}</p>}
+        {pakku.message && <p role="status">{pakku.message}</p>}
+        {updateError && <p className="pack-error" role="alert">{updateError}</p>}
+        <ModrinthSearch key={JSON.stringify([summary.packPath, summary.minecraftVersion, summary.loader])}
+          busy={busy || checkingUpdates || !summary.hasManifest}
+          add={(slug) => void run(() => command("add", [slug], "Project added."))} />
+        <div className="pakku-filters">
+          <FilterPills label="Status" options={["Updates", "Pinned"]} selected={updateFilter} select={setUpdateFilter} />
+          <FilterPills label="Side" options={pakkuSides} selected={side} select={setSide} />
+          <FilterPills label="Type" options={pakkuTypes} selected={type} select={setType} />
+        </div>
+      </div>}
       {error && <p role="alert" className="pane-message pack-error">{error}</p>}
       {!entries && !error && <p className="pane-message" role="status">Loading mod audit…</p>}
       {orphanCount > 0 && <div className="sidebar-warning" role="alert">
         <strong>Orphan Libraries ({orphanCount})</strong>
         <p>These libraries have no required dependents or registry references in this snapshot.</p>
       </div>}
-      {matches?.map(({ mod, side, isOrphanLibrary, isLibrary, pakkuProjectId, updateStrategy }) => {
-        const update = pakkuProjectId ? updates?.entries[pakkuProjectId] : undefined;
-        return <div key={mod.id} className="mod-sidebar-entry">
-          <button className="sidebar-row stacked" title={mod.id} onClick={() => open(mod.id, mod.name)}>
-            <span>{mod.name}</span>
-            <span className="pack-chips">
-              <span>{side ?? "Unknown side"}</span><span>{mod.version ?? "Unknown version"}</span>
-              {isLibrary && <span>Library</span>}{isOrphanLibrary && <span className="pack-warning">Orphan</span>}
-              <AuditUpdateBadge update={update} updateStrategy={updateStrategy} />
-            </span>
-          </button>
-          {update?.projectUrl && <PlatformLink platform={update.platform} url={update.projectUrl} />}
-        </div>;
+      {mods?.map(({ entry, project }) => {
+        const { mod, side, isOrphanLibrary, isLibrary, customTags } = entry;
+        const update = project && updates?.entries[project.id];
+        return <button key={mod.id} className="sidebar-row stacked" title={mod.id} onClick={() => open(mod.id, mod.name)}>
+          <span>{mod.name}</span>
+          <span className="pack-chips">
+            <span>{project ? pakkuProjectSide(project) : side ?? "Unknown side"}</span>
+            <span>{mod.version ?? project?.version ?? "Unknown version"}</span>
+            {isLibrary && <span>Library</span>}{isOrphanLibrary && <span className="pack-warning">Orphan</span>}
+            <AuditUpdateBadge update={update} updateStrategy={project?.updateStrategy} />
+            {customTags.map((tag) => <span className="custom-tag" key={tag}
+              style={{ "--tag-hue": hue(tag) } as CSSProperties}>{tag}</span>)}
+          </span>
+        </button>;
       })}
-      {matches && !matches.length && <p className="pane-message">No mods match this filter.</p>}
+      {(entries || error) && otherProjects.map((project) => <article className="mod-project-row" key={project.id}>
+        <strong>{project.name ?? project.id}</strong>
+        <div className="pack-chips">
+          <span>{pakkuProjectType(project)}</span><span>{pakkuProjectSide(project)}</span>
+          <span>{project.version ?? project.fileName ?? "Unknown version"}</span>
+        </div>
+        <PakkuProjectActions pakku={pakku} project={project} />
+      </article>)}
+      {mods && !mods.length && !otherProjects.length && <p className="pane-message">No mods or projects match this filter.</p>}
     </div>
   </>;
 }

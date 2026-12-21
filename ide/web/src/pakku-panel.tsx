@@ -1,13 +1,24 @@
 import { useEffect, useState } from "react";
-import type { CliActionResult, ModUpdateEntry, PakkuLoader, PakkuSummary, PlatformSearchHit, PlatformUpdatesResponse } from "@lodestone/protocol";
+import type { CliActionResult, ModUpdateEntry, PakkuLoader, PakkuProject, PakkuSummary, PlatformSearchHit, PlatformUpdatesResponse } from "@lodestone/protocol";
 import { postJson } from "./api";
 import { getJson } from "./compare";
 
 import { WorkspaceModal } from "./workspace";
 
-const sides = ["BOTH", "CLIENT", "SERVER"];
-const types = ["MOD", "RESOURCEPACK", "SHADERPACK"];
+export const pakkuSides = ["BOTH", "CLIENT", "SERVER"];
+export const pakkuTypes = ["MOD", "RESOURCEPACK", "SHADERPACK"];
 const projectTypes: Record<string, string> = { RESOURCE_PACK: "RESOURCEPACK", SHADER: "SHADERPACK", SHADER_PACK: "SHADERPACK" };
+
+export function pakkuProjectSide(project: PakkuProject) {
+  const side = project.side?.toUpperCase() ?? "BOTH";
+  return pakkuSides.includes(side) ? side : "BOTH";
+}
+
+export function pakkuProjectType(project: PakkuProject) {
+  const type = project.type ?? "MOD";
+  return projectTypes[type] ?? type;
+}
+
 const metadataFields = [["name", "Pack Name"], ["version", "Version"], ["author", "Author"]] as const;
 const packFields = [...metadataFields, ["description", "Description"]] as const;;
 const publishFields = [
@@ -20,19 +31,6 @@ export const pakkuLoaderLabels: Record<PakkuLoader, string> = {
   neoforge: "NeoForge", fabric: "Fabric", forge: "Forge", quilt: "Quilt",
 };
 const sourceNames: Record<string, string> = { modrinth: "Modrinth", curseforge: "CurseForge" };
-
-function FilterPills({ label, options, selected, select }: {
-  label: string;
-  options: string[];
-  selected: string;
-  select: (value: string) => void;
-}) {
-  return <div className="pills" role="group" aria-label={label}>
-    <span>{label}</span>
-    {["All", ...options].map((value) => <button key={value} type="button" aria-pressed={selected === value}
-      onClick={() => select(value)}>{value}</button>)}
-  </div>;
-}
 
 export function usePakku(workspaceRevision: number, onCommand: () => void, onPackChange: () => void) {
   const [result, setResult] = useState<{ workspaceRevision: number; summary: PakkuSummary }>();
@@ -112,7 +110,7 @@ export function usePakku(workspaceRevision: number, onCommand: () => void, onPac
   return { summary, setSummary, busy, updates, checkingUpdates, updateError, checkUpdates, error: actionError || loadError, message, setMessage, run, command, onPackChange };
 }
 
-type PakkuControls = ReturnType<typeof usePakku>;
+export type PakkuControls = ReturnType<typeof usePakku>;
 type PakkuViewProps = { pakku: PakkuControls; openWorkspace: () => void };
 
 function PakkuStatus({ summary, error, message }: PakkuControls) {
@@ -299,7 +297,7 @@ export function PakkuDialog({ pakku, close, instancePath, openWorkspace, openSid
           onPackChange();
         })}>Sync Overrides</button>
       </>}
-      <button onClick={openSidebar}>Open Pakku Sidebar</button>
+      <button onClick={openSidebar}>Open Mods</button>
     </div>
   </WorkspaceModal>;
 }
@@ -310,7 +308,7 @@ export function PlatformLink({ platform, url }: { platform: ModUpdateEntry["plat
   </a>;
 }
 
-function ModrinthSearch({ busy, add }: { busy: boolean; add: (slug: string) => void }) {
+export function ModrinthSearch({ busy, add }: { busy: boolean; add: (slug: string) => void }) {
   const [input, setInput] = useState("");
   const query = input.trim();
   const valid = !!query && !query.startsWith("-");
@@ -362,9 +360,7 @@ function ModrinthSearch({ busy, add }: { busy: boolean; add: (slug: string) => v
   </>;
 }
 
-function ProjectUpdate({ entry, pinned, canUpdate, update }: {
-  entry?: ModUpdateEntry; pinned: boolean; canUpdate: boolean; update: () => void;
-}) {
+function ProjectUpdate({ entry, pinned }: { entry?: ModUpdateEntry; pinned: boolean }) {
   if (entry?.status === "update_available" || entry?.status === "pinned") {
     const version = entry.latestVersionNumber ?? entry.latestFileName;
     return <details className="platform-update">
@@ -373,7 +369,6 @@ function ProjectUpdate({ entry, pinned, canUpdate, update }: {
       </summary>
       {entry.latestFileName && <small>{entry.latestFileName}</small>}
       {entry.changelog ? <div className="platform-changelog">{entry.changelog}</div> : <p>No changelog available.</p>}
-      {!pinned && <button disabled={!canUpdate} onClick={update}>Update</button>}
     </details>;
   }
   if (pinned) return <span className="change-badge platform-pinned">Pinned</span>;
@@ -381,88 +376,40 @@ function ProjectUpdate({ entry, pinned, canUpdate, update }: {
   return null;
 }
 
-export function PakkuSidebar({ pakku, openWorkspace }: PakkuViewProps) {
-  const { summary, setSummary, busy, run, command, setMessage, onPackChange, updates, checkingUpdates, updateError, checkUpdates } = pakku;
-  const [search, setSearch] = useState("");
-  const [side, setSide] = useState("All");
-  const [type, setType] = useState("All");
-  const [updateFilter, setUpdateFilter] = useState("All");
-  const query = search.trim().toLowerCase();
-  const projects = (summary?.projects ?? []).map((project) => {
-    const rawSide = project.side?.toUpperCase() ?? "BOTH";
-    const rawType = project.type ?? "";
-    return { ...project, side: sides.includes(rawSide) ? rawSide : "BOTH", type: projectTypes[rawType] ?? rawType };
-  }).filter((project) => (side === "All" || side === project.side) && (type === "All" || type === project.type)
-    && (updateFilter !== "Updates" || updates?.entries[project.id]?.status === "update_available")
-    && (updateFilter !== "Pinned" || project.updateStrategy === "NONE")
-    && [project.name, project.id, project.fileName, project.modrinthSlug, project.curseforgeSlug]
-      .some((value) => value?.toLowerCase().includes(query)));
+export function PakkuProjectActions({ pakku, project }: { pakku: PakkuControls; project: PakkuProject }) {
+  const { busy, checkingUpdates, run, command, setSummary, setMessage, onPackChange } = pakku;
+  const name = project.name ?? project.id;
+  const entry = pakku.updates?.entries[project.id];
+  const pinned = project.updateStrategy === "NONE" || entry?.status === "pinned";
+  const canRunCommand = /^[\w][\w.-]*$/.test(project.id) && project.id !== "prj";
+  const disabled = busy || checkingUpdates;
+  const modrinthUrl = project.modrinthUrl ?? (entry?.platform === "modrinth" ? entry.projectUrl : undefined);
+  const curseforgeUrl = project.curseforgeUrl ?? (entry?.platform === "curseforge" ? entry.projectUrl : undefined);
 
-  return <>
-    <div className="sidebar-controls pakku-controls">
-      <PakkuStatus {...pakku} />
-      {summary && !summary.hasManifest && <MissingManifest openWorkspace={openWorkspace} />}
-      {summary?.hasManifest && <>
-        <div className="prism-actions platform-check">
-          <button disabled={busy || checkingUpdates || !summary.hasLockfile} onClick={() => void checkUpdates()}>
-            {checkingUpdates ? "Checking updates…" : "Check Updates"}
-          </button>
-          {!!updates?.updateCount && <span className="change-badge platform-update-badge">{updates.updateCount} updates</span>}
-          <small role="status">{updates ? `Last checked ${new Date(updates.checkedAt).toLocaleString()}` : "No update check yet"}</small>
-        </div>
-        {updateError && <p role="alert" className="pack-error">{updateError}</p>}
-        <ModrinthSearch key={JSON.stringify([summary.packPath, summary.minecraftVersion, summary.loader])}
-          busy={busy} add={(slug) => void run(() => command("add", [slug], "Project added."))} />
-        <div className="pakku-filters">
-          <input type="search" aria-label="Search projects" placeholder="Search projects" value={search}
-            onChange={(event) => setSearch(event.target.value)} />
-          <FilterPills label="Status" options={["Updates", "Pinned"]} selected={updateFilter} select={setUpdateFilter} />
-          <FilterPills label="Side" options={sides} selected={side} select={setSide} />
-          <FilterPills label="Type" options={types} selected={type} select={setType} />
-        </div>
-      </>}
+  return <div className="pakku-project-actions">
+    <div className="prism-actions">
+      {modrinthUrl && <PlatformLink platform="modrinth" url={modrinthUrl} />}
+      {curseforgeUrl && <PlatformLink platform="curseforge" url={curseforgeUrl} />}
     </div>
-    {summary?.hasManifest && <div className="sidebar-scroll pakku-sidebar-scroll">
-      {!projects.length && <p>{summary.projects.length ? "No matching projects." : "No Pakku projects found."}</p>}
-      <div className="pakku-projects">
-        {projects.map((project) => {
-          const name = project.name ?? project.id;
-          const slugs = [...new Set([project.modrinthSlug, project.curseforgeSlug, project.id].filter(Boolean))];
-          const canRemove = /^[\w][\w.-]*$/.test(project.id) && project.id !== "prj";
-          return <article className="pakku-card pakku-project" key={project.id} aria-label={name}>
-            <div className="pakku-project-info">
-              <strong>{name}</strong>
-              <small>{slugs.join(" · ")}</small>
-              <div className="prism-actions">
-                {project.type && <span className="change-badge">{project.type}</span>}
-                {project.modrinthUrl && <PlatformLink platform="modrinth" url={project.modrinthUrl} />}
-                {project.curseforgeUrl && <PlatformLink platform="curseforge" url={project.curseforgeUrl} />}
-              </div>
-              {project.fileName && <small>{project.fileName}</small>}
-              <ProjectUpdate entry={updates?.entries[project.id]} pinned={project.updateStrategy === "NONE"}
-                canUpdate={!busy && canRemove}
-                update={() => void run(() => command("update", [project.id], `Updated ${name}.`))} />
-            </div>
-            <div className="prism-actions">
-              <select aria-label={`Side for ${name}`} value={project.side} disabled={busy} onChange={(event) => {
-                const side = event.target.value;
-                void run(async () => {
-                  setSummary(await postJson<PakkuSummary>("/api/pakku/project-side", { id: project.id, side }));
-                  setMessage(`Saved side for ${name}.`);
-                  onPackChange();
-                });
-              }}>
-                {sides.map((value) => <option key={value}>{value}</option>)}
-              </select>
-              <button disabled={busy || !canRemove} onClick={() => {
-                if (window.confirm(`Remove ${name} from the pack?`)) {
-                  void run(() => command("remove", [project.id], `Removed ${name}.`));
-                }
-              }}>Remove</button>
-            </div>
-          </article>;
-        })}
-      </div>
-    </div>}
-  </>;
+    <div className="prism-actions">
+      <select aria-label={`Side for ${name}`} value={pakkuProjectSide(project)} disabled={disabled} onChange={(event) => {
+        const side = event.target.value;
+        void run(async () => {
+          setSummary(await postJson<PakkuSummary>("/api/pakku/project-side", { id: project.id, side }));
+          setMessage(`Saved side for ${name}.`);
+          onPackChange();
+        });
+      }}>
+        {pakkuSides.map((value) => <option key={value}>{value}</option>)}
+      </select>
+      {!pinned && entry?.status === "update_available" && <button disabled={disabled || !canRunCommand}
+        onClick={() => void run(() => command("update", [project.id], `Updated ${name}.`))}>Update</button>}
+      <button disabled={disabled || !canRunCommand} onClick={() => {
+        if (window.confirm(`Remove ${name} from the pack?`)) {
+          void run(() => command("remove", [project.id], `Removed ${name}.`));
+        }
+      }}>Remove</button>
+    </div>
+    <ProjectUpdate entry={entry} pinned={pinned} />
+  </div>;
 }

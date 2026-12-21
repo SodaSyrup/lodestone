@@ -15,7 +15,7 @@ import { MenuBar, type Menu } from "./menubar";
 import { RunToolbar } from "./run-config";
 import { WorkspaceDialog } from "./workspace";
 import { PrismDialog } from "./prism-panel";
-import { PakkuDialog, PakkuSidebar, pakkuLoaderLabels, usePakku } from "./pakku-panel";
+import { PakkuDialog, pakkuLoaderLabels, usePakku } from "./pakku-panel";
 import { WorkspaceFile } from "./workspace-file";
 import { Overlay } from "./overlay";
 import { BlockstateEditor } from "./blockstate-editor";
@@ -39,7 +39,7 @@ type Panel = "pending" | "overlay" | "output" | "problems";
 const fileKey = "workspace-file";
 const sidebarLabels = {
   explorer: "Explorer", search: "Search", compare: "Compare Versions", git: "Source Control",
-  mods: "Mods & Audit", pakku: "Pakku", progression: "Progression", world: "World & Data",
+  mods: "Mods", progression: "Progression", world: "World & Data",
 } as const;
 type SidebarView = keyof typeof sidebarLabels;
 type DocumentTab = { key: string; label: string } & (
@@ -121,6 +121,9 @@ function App() {
   const hasTabs = !!(workspace.tabs.length || file || documents.length);
   const { packPath, instancePath } = workspaceConfig ?? {};
   const pakku = usePakku(workspaceRevision, showOutput, () => setRevision((value) => value + 1));
+  const modUpdateCount = pakku.summary?.detected ? pakku.updates?.updateCount ?? 0 : 0;
+  const orphanCount = mods.entries?.filter(({ isOrphanLibrary }) => isOrphanLibrary).length ?? 0;
+  const modAlertCount = modUpdateCount + orphanCount;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -547,12 +550,12 @@ function App() {
     <div className="workspace">
       <nav className="activity-bar" aria-label="Workbench views">
         {(Object.keys(sidebarLabels) as SidebarView[]).map((view) => <button key={view}
-          aria-label={view === "git" ? `Source Control, ${gitCount} changed files` : view === "pakku" && pakku.summary?.detected
-            ? `Pakku, ${pakku.summary.projectCount} projects` : sidebarLabels[view]}
+          aria-label={view === "git" ? `Source Control, ${gitCount} changed files` : view === "mods" && modAlertCount > 0
+            ? `Mods, ${modUpdateCount} updates, ${orphanCount} orphan libraries` : sidebarLabels[view]}
           title={sidebarLabels[view]} aria-pressed={sidebarOpen && sidebarView === view}
           onClick={() => showSidebar(view, true)}><Icon name={view} />
           {view === "git" && gitCount > 0 && <span className="activity-count">{gitCount}</span>}
-          {view === "pakku" && pakku.summary?.detected && <span className="activity-count">{pakku.summary.projectCount}</span>}
+          {view === "mods" && modAlertCount > 0 && <span className="activity-count">{modAlertCount}</span>}
         </button>)}
         <button aria-label={`Pending Changes (${pending.length})`} title="Pending Changes"
           aria-pressed={panelOpen && panel === "pending"} onClick={showPending}><Icon name="pending" />
@@ -585,10 +588,7 @@ function App() {
               label: `${selection.path.split("/").at(-1)} (${selection.staged ? "Staged" : "Diff"})` })} />
         </div>}
         {visitedViews.includes("mods") && <div className="sidebar-view" hidden={sidebarView !== "mods"}>
-          <ModsSidebar {...mods} updates={pakku.updates} open={(id, label) => openDocument({ key: JSON.stringify(["mods", id]), kind: "mods", id, label })} />
-        </div>}
-        {visitedViews.includes("pakku") && <div className="sidebar-view" hidden={sidebarView !== "pakku"}>
-          <PakkuSidebar key={packPath} pakku={pakku} openWorkspace={() => setModal("bridge")} />
+          <ModsSidebar key={packPath} {...mods} pakku={pakku} open={(id, label) => openDocument({ key: JSON.stringify(["mods", id]), kind: "mods", id, label })} />
         </div>}
         {visitedViews.includes("progression") && <div className="sidebar-view" hidden={sidebarView !== "progression"}>
           <ProgressionSidebar revision={revision} select={select}
@@ -640,8 +640,7 @@ function App() {
         </div>}
         {editor?.kind === "git" && <GitDiff key={editor.key} selection={editor.selection} status={git.status} />}
         {editor?.kind === "mods" && <div className="pack-document">
-          {mod ? <ModCard key={editor.key} entry={mod} onSave={mods.onSave}
-            update={mod.pakkuProjectId ? pakku.updates?.entries[mod.pakkuProjectId] : undefined} /> : <p className="pane-message"
+          {mod ? <ModCard key={editor.key} entry={mod} onSave={mods.onSave} pakku={pakku} /> : <p className="pane-message"
             role={mods.error ? "alert" : "status"}>{mods.error ?? (mods.entries ? "Mod not found in this snapshot." : "Loading mod…")}</p>}
         </div>}
         {editor?.kind === "world" && <WorldData key={editor.key} selection={editor.selection} snapshot={snapshot}
@@ -707,7 +706,7 @@ function App() {
       refreshRequest={workspaceRevision} onWorkspaceChange={refreshWorkspace} onCommand={showOutput} />}
     {modal === "pakku" && <PakkuDialog key={packPath} close={() => setModal(undefined)}
       pakku={pakku} instancePath={instancePath} openWorkspace={() => setModal("bridge")}
-      openSidebar={() => { setModal(undefined); showSidebar("pakku"); }} />}
+      openSidebar={() => { setModal(undefined); showSidebar("mods"); }} />}
     {modal === "bridge" && <WorkspaceDialog close={() => setModal(undefined)}
       openPrism={openPrism}
       openPakku={openPakku}
