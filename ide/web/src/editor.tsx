@@ -1,7 +1,10 @@
-import { lazy, Suspense, useState } from "react";
-import type { RegistryDetail, RegistryKind, ReloadScope, BlockEntry } from "@lodestone/protocol";
-import { CopyKubeJs, RecipeCard, Slot, type SelectEntry, type VisualCatalog } from "./visuals";
+import { lazy, Suspense, useEffect, useState } from "react";
+import type { RegistryDetail, RegistryKind, ReloadScope, BlockEntry, KubeJsReference } from "@lodestone/protocol";
+import { CopyKubeJs, RecipeCard, Slot, type KubeJsAction, type SelectEntry, type VisualCatalog } from "./visuals";
 import { Icon, namespace, registryLabels } from "./workbench";
+
+import { getJson } from "./compare";
+import type { KubeJsFile } from "./kubejs-panel";
 
 const CodeEditor = lazy(() => import("./code-editor"));
 
@@ -37,9 +40,10 @@ interface DetailProps {
   kind: RegistryKind;
   catalog: VisualCatalog;
   select: SelectEntry;
+  onKubeJsAction?: KubeJsAction;
 }
 
-export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, select }: DetailProps) {
+export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, select, onKubeJsAction }: DetailProps) {
   const recipe = "type" in entry ? entry : undefined;
   const item = "name" in entry ? entry : undefined;
   const tag = "entries" in entry ? entry : undefined;
@@ -56,8 +60,24 @@ export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, 
         <h1>{item?.name ?? output?.name ?? entry.id}</h1>
         <code>{entry.id}</code>
       </div>
-      {recipe && <CopyKubeJs key={recipe.id} id={recipe.id} />}
+      {recipe && <CopyKubeJs key={recipe.id} id={recipe.id} onKubeJsAction={onKubeJsAction} />}
+      {tag?.registry === "minecraft:item" && onKubeJsAction && <button className="entry-kubejs-action" onClick={() => {
+        const id = window.prompt("Item ID", tag.entries[0] ?? "minecraft:stone")?.trim();
+        if (id) void onKubeJsAction({ action: "add_tag", id, tagId: tag.id });
+      }}>Add Item in KubeJS</button>}
     </header>
+    {item && onKubeJsAction && <div className="kubejs-actions item-kubejs-actions" role="group" aria-label="KubeJS actions">
+      <strong>KubeJS</strong>
+      <button onClick={() => void onKubeJsAction({ action: "remove_output", id: item.id })}>Remove Recipes</button>
+      <button onClick={() => {
+        const tooltip = window.prompt("Tooltip text", "Custom tooltip");
+        if (tooltip !== null) void onKubeJsAction({ action: "add_tooltip", id: item.id, tooltip });
+      }}>Add Tooltip</button>
+      <button onClick={() => {
+        const tagId = window.prompt("Item tag ID", "c:custom")?.trim();
+        if (tagId) void onKubeJsAction({ action: "add_tag", id: item.id, tagId });
+      }}>Add to Tag</button>
+    </div>}
     <section className="editor-card">
       <h2>Properties</h2>
       <dl className="properties">
@@ -74,14 +94,14 @@ export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, 
       <h2>Recipes ({craftedBy.length})</h2>
       {craftedBy.length
         ? <div className="recipe-list">{craftedBy.map((entryRecipe) =>
-          <RecipeCard key={entryRecipe.id} recipe={entryRecipe} catalog={catalog} onSelect={select}
+          <RecipeCard key={entryRecipe.id} recipe={entryRecipe} catalog={catalog} onSelect={select} onKubeJsAction={onKubeJsAction}
             onOpen={() => select("recipes", entryRecipe.id)} />)}</div>
         : <p>No crafting recipes produce this item.</p>}
     </section>}
     {item && usedIn.length > 0 && <section className="editor-card">
       <h2>Used In ({usedIn.length})</h2>
       <div className="recipe-list">{usedIn.map((entryRecipe) =>
-        <RecipeCard key={entryRecipe.id} recipe={entryRecipe} catalog={catalog} onSelect={select}
+        <RecipeCard key={entryRecipe.id} recipe={entryRecipe} catalog={catalog} onSelect={select} onKubeJsAction={onKubeJsAction}
           onOpen={() => select("recipes", entryRecipe.id)} />)}</div>
     </section>}
     {recipe && <RecipeCard recipe={recipe} catalog={catalog} onSelect={select} heading="Recipe layout" showCopy={false} />}
@@ -96,7 +116,40 @@ export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, 
   </div>;
 }
 
-export function Inspector({ detail: { entry, tags, recipes }, kind, catalog, select }: DetailProps) {
+function KubeJsReferences({ id, revision, open }: { id: string; revision: string; open: (file: KubeJsFile) => void }) {
+  const [references, setReferences] = useState<KubeJsReference[]>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    setReferences(undefined);
+    setError("");
+    void getJson<{ references: KubeJsReference[] }>(
+      `/api/kubejs/references?${new URLSearchParams({ id })}`, controller.signal,
+    ).then((result) => {
+      if (!controller.signal.aborted) setReferences(result.references);
+    }).catch((failure) => {
+      if (!controller.signal.aborted) setError((failure as Error).message);
+    });
+    return () => controller.abort();
+  }, [id, revision]);
+
+  return <section className="inspector-section">
+    <h2>KubeJS Scripts {references && <span>{references.length}</span>}</h2>
+    {references?.map((reference) => <button className="reference-link kubejs-reference"
+      key={`${reference.root}/${reference.relativePath}:${reference.line}`} title={reference.relativePath}
+      onClick={() => open(reference)}>
+      <code>{reference.relativePath.split("/").at(-1)}:{reference.line}</code>
+      <code className="kubejs-preview">{reference.preview}</code>
+    </button>)}
+    {error ? <p role="alert">{error}</p> : !references ? <p role="status">Loading scripts…</p>
+      : !references.length && <p>No script references.</p>}
+  </section>;
+}
+
+export function Inspector({ detail: { entry, tags, recipes }, kind, catalog, select, onKubeJsAction, openKubeJsFile, kubeJsRevision }: DetailProps & {
+  openKubeJsFile: (file: KubeJsFile) => void;
+  kubeJsRevision: string;
+}) {
   const item = "name" in entry ? entry : undefined;
   const craftedBy = item ? recipes.filter((recipe) => recipe.result?.item === item.id) : [];
   const usedIn = item ? recipes.filter((recipe) => (recipe.grid ?? recipe.ingredients).some((ingredient) =>
@@ -113,6 +166,7 @@ export function Inspector({ detail: { entry, tags, recipes }, kind, catalog, sel
         <dt>Reload scope</dt><dd>{scope ? <Scope scope={scope} /> : "Unavailable"}</dd>
       </dl>
     </section>
+    <KubeJsReferences key={entry.id} id={entry.id} open={openKubeJsFile} revision={kubeJsRevision} />
     <section className="inspector-section">
       <h2>Related Tags <span>{tags.length}</span></h2>
       {tags.map((tag) => <button className="reference-link" key={`${tag.registry}|${tag.id}`}
@@ -121,13 +175,13 @@ export function Inspector({ detail: { entry, tags, recipes }, kind, catalog, sel
     </section>
     <section className="inspector-section">
       <h2>Used In <span>{usedIn.length}</span></h2>
-      {usedIn.map((recipe) => <RecipeCard key={recipe.id} recipe={recipe} catalog={catalog} onSelect={select}
+      {usedIn.map((recipe) => <RecipeCard key={recipe.id} recipe={recipe} catalog={catalog} onSelect={select} onKubeJsAction={onKubeJsAction}
         onOpen={() => select("recipes", recipe.id)} compact />)}
       {!usedIn.length && <p>No recipes.</p>}
     </section>
     {item && <section className="inspector-section">
       <h2>Crafted By <span>{craftedBy.length}</span></h2>
-      {craftedBy.map((recipe) => <RecipeCard key={recipe.id} recipe={recipe} catalog={catalog} onSelect={select}
+      {craftedBy.map((recipe) => <RecipeCard key={recipe.id} recipe={recipe} catalog={catalog} onSelect={select} onKubeJsAction={onKubeJsAction}
         onOpen={() => select("recipes", recipe.id)} compact />)}
       {!craftedBy.length && <p>No recipes.</p>}
     </section>}

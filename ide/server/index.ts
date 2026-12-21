@@ -17,10 +17,10 @@ import { loadEquipmentStages, loadMilestones, loadNotes, saveEquipmentStage, sav
 import { modAudit } from "./audit";
 import { equipmentProgression, progression } from "./progression";
 import { fileReloadScope, readWorkspaceFile, separatePack, workspaceRoot, writeWorkspaceFile } from "./files";
-import { createKubeJsScript, kubeJsScriptFile, kubeJsSummary, syncKubeJsScript } from "./kubejs";
+import { createKubeJsScript, findKubeJsReferences, insertKubeJsSnippet, kubeJsScriptFile, kubeJsSummary, syncKubeJsScript } from "./kubejs";
 import { WorkspaceWatcher } from "./watcher";
 import { analyzeOverlay, reconcileOverlay } from "./overlay";
-import { checkoutGitBranch, GitBranchExists, GitReleaseConflict, gitAction, gitDiff, gitStatus, queueGitOperation, releaseGitVersion, validateBranchName } from "./git";
+import { checkoutGitBranch, GitBranchExists, GitReleaseConflict, gitAction, gitCommitDetail, gitDiff, gitStatus, queueGitOperation, releaseGitVersion, validateBranchName } from "./git";
 import { launchPrism, runPakku, start, validatePrismWorld } from "./cli";
 import { assetSetupStatus, resolveBlockModel, resolveIcon, resolveTexture, validateMinecraftJar } from "./assets";
 import { scanWorkspaceSnapshot } from "./static-scan";
@@ -349,7 +349,7 @@ async function post(request: Request, path: string) {
       cliRunning = false;
     }
   }
-  if (/^\/api\/git\/(init|stage|unstage|discard|commit|checkout|remote)$/.test(path)) {
+  if (/^\/api\/git\/(init|stage|unstage|discard|commit|rollback|checkout|branch_delete|merge|remote)$/.test(path)) {
     return Response.json(await gitAction(workspace, path.slice("/api/git/".length), body, cliOutput));
   }
   if (path === "/api/assets/jar") {
@@ -405,6 +405,7 @@ async function post(request: Request, path: string) {
     saveWorkspace(updated, scan);
     return Response.json(workspace);
   }
+  if (path === "/api/kubejs/insert") return Response.json(insertKubeJsSnippet(workspace, body));
   if (path === "/api/kubejs/script") {
     try {
       return Response.json(createKubeJsScript(workspace, body), { status: 201 });
@@ -660,7 +661,11 @@ const server = Bun.serve({
     }
     try {
       if (url.pathname === "/api/git/status") return Response.json(await gitStatus(workspace));
+      if (url.pathname === "/api/git/commit") return Response.json(await gitCommitDetail(workspace, url.searchParams.get("hash") ?? ""));
       if (url.pathname === "/api/git/diff") return Response.json(await gitDiff(workspace, url.searchParams));
+      if (url.pathname === "/api/kubejs/references") {
+        return Response.json({ references: findKubeJsReferences(workspace, url.searchParams.get("id") ?? "") });
+      }
       if (url.pathname === "/api/kubejs") return Response.json(kubeJsSummary(workspace));
       if (url.pathname === "/api/file") {
         const path = url.searchParams.get("path");

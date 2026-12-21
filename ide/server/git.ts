@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import type { GitDiffResult, GitFileChange, GitStatusSummary, ReleaseVersionRequest, ReleaseVersionResult, WorkspaceConfig } from "@lodestone/protocol";
+import type { GitCommitDetail, GitDiffResult, GitRefBadge, GitFileChange, GitStatusSummary, ReleaseVersionRequest, ReleaseVersionResult, WorkspaceConfig } from "@lodestone/protocol";
 import { start, type Output } from "./cli";
 import { workspaceRoot } from "./files";
 
@@ -60,16 +60,36 @@ async function headExists(root: string) {
   return (await git(root, ["rev-parse", "--verify", "--quiet", "HEAD"])).ok;
 }
 
+async function remoteBranchNames(root: string) {
+  const refs = await run(root, ["branch", "-r", "--format=%(refname:short)%09%(symref)"]);
+  return refs.split("\n").flatMap((line) => {
+    const [name, target] = line.split("\t");
+    return name && !target ? [name] : [];
+  });
+}
+
+function readRefs(decorations: string, remoteBranches: string[], localBranches: string[]): GitRefBadge[] {
+  return decorations.split(", ").flatMap<GitRefBadge>((ref) => {
+    if (ref.startsWith("HEAD -> ")) return [{ name: ref.slice(8), kind: "head" }];
+    if (ref.startsWith("tag: ")) return [{ name: ref.slice(5), kind: "tag" }];
+    if (ref === "HEAD") return [{ name: ref, kind: "head" }];
+    if (!ref) return [];
+    const remote = remoteBranches.includes(ref) || !localBranches.includes(ref) && ref.includes("/");
+    return [{ name: ref, kind: remote ? "remote" : "local" }];
+  });
+}
+
 export async function gitStatus(workspace: WorkspaceConfig): Promise<GitStatusSummary> {
   const root = workspaceRoot(workspace);
   const empty = { workspaceRoot: root, isRepo: false, branch: null, upstream: null,
-    ahead: 0, behind: 0, branches: [], files: [], commits: [] };
+    ahead: 0, behind: 0, branches: [], remoteBranches: [], files: [], commits: [] };
   if (!root) return empty;
   const prefix = await repositoryPrefix(root);
   if (prefix === null) return empty;
-  const [status, branches, hasHead] = await Promise.all([
+  const [status, localRefs, remoteBranches, hasHead] = await Promise.all([
     run(root, ["status", "--porcelain=v1", "-b", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=none"]),
     run(root, ["branch", "--format=%(refname:short)"]),
+    remoteBranchNames(root),
     headExists(root),
   ]);
   const [header, ...entries] = status.split("\0");
@@ -88,17 +108,20 @@ export async function gitStatus(workspace: WorkspaceConfig): Promise<GitStatusSu
       staged: !untracked && indexStatus !== " ", unstaged: !untracked && workTreeStatus !== " ",
       untracked: untracked || !!previous?.untracked });
   }
-  const history = hasHead
-    ? await run(root, ["log", "-n", "20", "--no-decorate", "-z", "--pretty=format:%H%x00%h%x00%s%x00%an%x00%aI"])
+  const branches = localRefs.split("\n").filter((branch) => branch && !branch.startsWith("("));
+  const history = hasHead || branches.length || remoteBranches.length
+    ? await run(root, ["log", "--all", "--topo-order", "-n", "60", "-z", "--decorate=short",
+        "--pretty=format:%H%x00%h%x00%P%x00%D%x00%s%x00%an%x00%aI"])
     : "";
   const fields = history.split("\0");
   const commits = [];
-  for (let i = 0; i + 4 < fields.length; i += 5) {
-    const [hash, shortHash, subject, author, date] = fields.slice(i, i + 5);
-    commits.push({ hash, shortHash, subject, author, date });
+  for (let i = 0; i + 6 < fields.length; i += 7) {
+    const [hash, shortHash, parents, refs, subject, author, date] = fields.slice(i, i + 7);
+    commits.push({ hash, shortHash, parents: parents ? parents.split(" ") : [],
+      refs: readRefs(refs, remoteBranches, branches), subject, author, date });
   }
   return { ...empty, ...readBranch(header), isRepo: true, hasUncommittedChanges: entries.some(Boolean),
-    files: [...files.values()], branches: branches.split("\n").filter(Boolean), commits };
+    files: [...files.values()], branches, remoteBranches, commits };
 }
 
 function filePath(value: unknown) {
@@ -196,14 +219,47 @@ export async function checkoutGitBranch(workspace: WorkspaceConfig, body: { bran
   }
 }
 
+function commitHash(value: string) {
+  if (!/^[0-9a-f]{7,40}$/i.test(value)) throw new Error("Enter a valid commit hash.");
+  return value;
+}
+
+export async function gitCommitDetail(workspace: WorkspaceConfig, value: string): Promise<GitCommitDetail> {
+  const hash = commitHash(value);
+  const root = await requireRepository(workspace);
+  const prefix = await repositoryPrefix(root) ?? "";
+  const [detail, changes, remoteBranches, localRefs] = await Promise.all([
+    run(root, ["show", "--no-patch", "--decorate=short", "--format=%H%x00%h%x00%P%x00%D%x00%s%x00%b%x00%an%x00%aI", hash, "--"]),
+    run(root, ["diff-tree", "--no-commit-id", "--name-status", "-r", "--root", "--diff-merges=first-parent", "--no-renames", "-z", hash, "--"]),
+    remoteBranchNames(root),
+    run(root, ["branch", "--format=%(refname:short)"]),
+  ]);
+  const [fullHash, shortHash, parents, refs, subject, body, author, date] = detail.trimEnd().split("\0");
+  if (!date) throw new Error("Select a commit.");
+  const files = [];
+  const fields = changes.split("\0");
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [status, path] = fields.slice(i, i + 2);
+    if (path.startsWith(prefix)) files.push({ status, path: path.slice(prefix.length) });
+  }
+  return { hash: fullHash, shortHash, subject, body, author, date, parents: parents ? parents.split(" ") : [],
+    refs: readRefs(refs, remoteBranches, localRefs.split("\n")), files };
+}
+
 export async function gitDiff(workspace: WorkspaceConfig, query: URLSearchParams): Promise<GitDiffResult> {
   const path = filePath(query.get("path"));
   const value = query.get("staged");
   if (value !== null && value !== "true" && value !== "false") throw new Error("Invalid staged option.");
   const staged = value === "true";
   const root = await requireRepository(workspace);
-  let diff = await run(root, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
-    ...(staged ? ["--cached"] : []), "--", path]);
+  const options = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
+  const commit = query.get("commit");
+  if (commit !== null) {
+    const diff = await run(root, ["show", "--format=", ...options, "--first-parent", "--diff-merges=first-parent", commitHash(commit), "--", path]);
+    return { path, staged: false, commit, diff };
+  }
+  let diff = await run(root, ["diff", ...options, ...(staged ? ["--cached"] : []), "--", path]);
+  if (!diff && !staged) diff = await run(root, ["diff", ...options, "--cached", "--", path]);
   if (!diff && !staged) {
     const untracked = await run(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", path]);
     if (untracked.split("\0").includes(path)) diff = await untrackedDiff(root, path);
@@ -339,7 +395,45 @@ async function mutate(workspace: WorkspaceConfig, action: string, body: Record<s
     case "commit": {
       const message = typeof body.message === "string" ? body.message.trim() : "";
       if (!message || message.includes("\0")) throw new Error("Enter a valid commit message.");
-      await run(root, ["commit", "-m", message], output);
+      if (body.paths !== undefined && !Array.isArray(body.paths)) throw new Error("Enter a list of file paths.");
+      const paths = Array.isArray(body.paths) ? body.paths.map(filePath) : [];
+      if (paths.length) await run(root, ["add", "-A", "--", ...paths]);
+      await run(root, ["commit", ...(body.amend === true ? ["--amend"] : []), "-m", message,
+        ...(paths.length ? ["--", ...paths] : [])], output);
+      if (body.push === true) await run(root, ["push"], output);
+      break;
+    }
+    case "rollback": {
+      if (!Array.isArray(body.paths) || !body.paths.length) throw new Error("Select at least one file.");
+      const paths = [...new Set(body.paths.map(filePath))];
+      const hasHead = await headExists(root);
+      const [index, head] = await Promise.all([
+        run(root, ["ls-files", "-z", "--", ...paths]),
+        hasHead ? run(root, ["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", ...paths]) : "",
+      ]);
+      const inHead = new Set(head.split("\0"));
+      const tracked = new Set(index.split("\0"));
+      if (paths.some((path) => !tracked.has(path) && !inHead.has(path))) {
+        throw new Error("Rollback requires tracked files.");
+      }
+      const restore = paths.filter((path) => inHead.has(path));
+      const added = paths.filter((path) => !inHead.has(path));
+      if (restore.length) await run(root, ["checkout", "HEAD", "--", ...restore], output);
+      if (added.length) {
+        if (hasHead) await run(root, ["reset", "HEAD", "--", ...added], output);
+        else await run(root, ["rm", "-f", "--cached", "--", ...added], output);
+      }
+      break;
+    }
+    case "branch_delete": {
+      const branch = await validateBranchName(body.branch);
+      await run(root, ["branch", body.force === true ? "-D" : "-d", "--", branch], output);
+      break;
+    }
+    case "merge": {
+      const branch = await validateBranchName(body.branch);
+      const ref = await branchExists(root, branch) ? `refs/heads/${branch}` : `refs/remotes/${branch}`;
+      await run(root, ["merge", "--no-edit", "--", ref], output);
       break;
     }
     case "checkout":

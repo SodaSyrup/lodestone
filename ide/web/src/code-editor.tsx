@@ -3,7 +3,7 @@ import { autocompletion, completionKeymap, type Completion, type CompletionConte
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { javascript } from "@codemirror/lang-javascript";
 import { json } from "@codemirror/lang-json";
-import { bracketMatching, indentOnInput } from "@codemirror/language";
+import { bracketMatching, indentOnInput, syntaxTree } from "@codemirror/language";
 import { EditorState, Prec } from "@codemirror/state";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
@@ -43,7 +43,30 @@ async function minecraftCompletion(context: CompletionContext) {
   return { from, options: [...options.values()] };
 }
 
-export default function CodeEditor({ name, content, onChange, onSave }: {
+const scriptFile = /\.[cm]?[jt]s$/i;
+const kubeJsApi = [
+  "ServerEvents.recipes", "ServerEvents.tags", "ServerEvents.lootTables", "StartupEvents.registry",
+  "ItemEvents.modifyTooltips", "event.remove", "event.shaped", "event.shapeless", "event.smelting",
+  "event.blasting", "event.smoking", "event.smithing", "event.stonecutting", "event.replaceInput",
+  "event.replaceOutput", "event.add", "Text.of", "Text.gray", "Text.gold", "Ingredient.of", "Item.of",
+].map((label) => ({ label, type: "function" }));
+
+function kubeJsCompletion(context: CompletionContext) {
+  let node = syntaxTree(context.state).resolveInner(context.pos, -1);
+  while (node) {
+    if (/String|TemplateString|Comment|RegExp/.test(node.name)) return null;
+    if (!node.parent) break;
+    node = node.parent;
+  }
+  const match = context.matchBefore(/[\w$]+(?:\.[\w$]*)?$/);
+  if (!match && !context.explicit) return null;
+  return { from: match?.from ?? context.pos, options: kubeJsApi };
+}
+
+export default function CodeEditor({ name, content, onChange, onSave, jumpLine, jumpSeq, appendSnippet }: {
+  jumpLine?: number;
+  jumpSeq?: number;
+  appendSnippet?: { text: string; seq: number };
   name: string;
   content: string;
   onChange?: (text: string) => void;
@@ -54,7 +77,7 @@ export default function CodeEditor({ name, content, onChange, onSave }: {
   const callbacks = useRef({ onChange, onSave });
   callbacks.current = { onChange, onSave };
   const editable = !!onChange;
-  const initial = useRef(content);
+  const inserted = useRef<number>(undefined);
 
   useEffect(() => {
     if (!parent.current) return;
@@ -62,16 +85,16 @@ export default function CodeEditor({ name, content, onChange, onSave }: {
     const view = new EditorView({
       parent: parent.current,
       state: EditorState.create({
-        doc: initial.current,
+        doc: content,
         extensions: [
           language, oneDark, lineNumbers(), highlightActiveLine(), bracketMatching(), indentOnInput(),
-          EditorState.lineSeparator.of(initial.current.includes("\r\n") ? "\r\n" : "\n"),
+          EditorState.lineSeparator.of(content.includes("\r\n") ? "\r\n" : "\n"),
           EditorState.readOnly.of(!editable), EditorView.contentAttributes.of({ "aria-label": name }),
           EditorView.updateListener.of(({ docChanged, state }) => {
             if (docChanged) callbacks.current.onChange?.(state.sliceDoc());
           }),
           ...(editable ? [
-            history(), autocompletion({ override: [minecraftCompletion] }),
+            history(), autocompletion({ override: scriptFile.test(name) ? [minecraftCompletion, kubeJsCompletion] : [minecraftCompletion] }),
             keymap.of([...completionKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
             Prec.highest(keymap.of([{ key: "Mod-s", run: (editor) => {
               callbacks.current.onSave?.(editor.state.sliceDoc());
@@ -91,6 +114,29 @@ export default function CodeEditor({ name, content, onChange, onSave }: {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: content } });
     }
   }, [content, editable]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || jumpLine === undefined || !Number.isFinite(jumpLine)) return;
+    const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, Math.trunc(jumpLine))));
+    view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "center" }) });
+  }, [jumpLine, jumpSeq, name, editable]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !editable || !appendSnippet || inserted.current === appendSnippet.seq) return;
+    inserted.current = appendSnippet.seq;
+    const { doc, lineBreak } = view.state;
+    const padding = doc.length ? lineBreak.repeat(doc.line(doc.lines).length ? 2 : 1) : "";
+    const snippet = appendSnippet.text.replaceAll("\n", lineBreak);
+    const anchor = doc.length + padding.length / lineBreak.length;
+    view.dispatch({
+      changes: { from: doc.length, insert: padding + snippet + lineBreak },
+      selection: { anchor },
+      effects: EditorView.scrollIntoView(anchor, { y: "center" }),
+    });
+    view.focus();
+  }, [appendSnippet, editable]);
 
   return <div className="code-editor" ref={parent} />;
 }

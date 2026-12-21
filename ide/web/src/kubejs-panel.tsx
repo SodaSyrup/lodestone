@@ -16,19 +16,26 @@ const starters = {
   client_scripts: { tooltips: "Tooltips", blank: "Blank" },
 };
 
-export type KubeJsFile = Pick<KubeJsScriptEntry, "relativePath" | "root">;
+export type KubeJsFile = Pick<KubeJsScriptEntry, "relativePath" | "root"> & { line?: number };
+
+export function errorScript({ bucket, file }: KubeJsLogError, scripts: KubeJsScriptEntry[]) {
+  const name = file?.replaceAll("\\", "/");
+  if (!name) return;
+  const candidates = scripts.filter((script) => script.bucket === bucket &&
+    (script.relativePath.endsWith(`/${name}`) || script.relativePath === name || script.path === name));
+  if (candidates.length === 1) return candidates[0];
+}
 
 export function KubeJsErrors({ errors, scripts, open }: {
   errors: KubeJsLogError[]; scripts: KubeJsScriptEntry[]; open: (file: KubeJsFile) => void;
 }) {
-  return <ul className="kubejs-errors">{errors.map(({ bucket, file, line, message }, index) => {
+  return <ul className="kubejs-errors">{errors.map((error, index) => {
+    const { bucket, file, line, message } = error;
     const name = file?.replaceAll("\\", "/");
-    const candidates = name && scripts.filter((script) => script.bucket === bucket &&
-      (script.relativePath.endsWith(`/${name}`) || script.relativePath === name || script.path === name));
-    const script = candidates && candidates.length === 1 ? candidates[0] : undefined;
+    const script = errorScript(error, scripts);
     const location = name ? `${name}${line ? `:${line}` : ""}` : bucket;
     return <li key={index}>
-      {script ? <button className="reference-link" onClick={() => open(script)}>{location}</button> : <strong>{location}</strong>}
+      {script ? <button className="reference-link" onClick={() => open({ ...script, line })}>{location}</button> : <strong>{location}</strong>}
       <span>{message}</span>
     </li>;
   })}</ul>;
@@ -43,14 +50,28 @@ export function KubeJsSidebar({ summary, error, active, canCreate, open, onCreat
   const [name, setName] = useState("");
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
+  const [showCreate, setShowCreate] = useState(false);
+  const [filter, setFilter] = useState("");
+  const query = filter.trim().toLowerCase();
+  const errorCounts = new Map<string, number>();
+  for (const error of summary?.errors ?? []) {
+    const path = errorScript(error, summary?.scripts ?? [])?.relativePath;
+    if (path) errorCounts.set(path, (errorCounts.get(path) ?? 0) + 1);
+  }
   return <div className="sidebar-scroll">
-    <form className="sidebar-controls" aria-label="New script" onSubmit={async (event) => {
+    <div className="kubejs-toolbar">
+      <button aria-expanded={showCreate} disabled={!canCreate} onClick={() => setShowCreate(!showCreate)}>+ New Script</button>
+      <input type="search" aria-label="Filter scripts" placeholder="Filter scripts..." value={filter}
+        onChange={(event) => setFilter(event.target.value)} />
+    </div>
+    {showCreate && <form className="sidebar-controls" aria-label="New script" onSubmit={async (event) => {
       event.preventDefault();
       setCreating(true);
       setCreateError("");
       try {
         const file = await postJson<KubeJsFile>("/api/kubejs/script", { bucket, name, template });
         setName("");
+        setShowCreate(false);
         onCreate(file);
       } catch (error) {
         setCreateError((error as Error).message);
@@ -72,7 +93,7 @@ export function KubeJsSidebar({ summary, error, active, canCreate, open, onCreat
         {creating ? "Creating…" : "New Script"}
       </button>
       {createError && <p className="pane-message" role="alert">{createError}</p>}
-    </form>
+    </form>}
     {error && <p className="pane-message" role="alert">{error}</p>}
     {summary && !summary.detected && <p className="pane-message">No KubeJS folder found.</p>}
     {summary?.detected && <p className="pane-message kubejs-root" title={summary.rootPath ?? undefined}>
@@ -80,14 +101,17 @@ export function KubeJsSidebar({ summary, error, active, canCreate, open, onCreat
     </p>}
     {buckets.map((bucket) => {
       const scripts = summary?.scripts.filter((script) => script.bucket === bucket) ?? [];
+      const visible = scripts.filter((script) => script.relativePath.toLowerCase().includes(query));
       return <details className="sidebar-group kubejs-group" key={bucket} open>
-        <summary>{bucket} <Scope scope={scopes[bucket]} /></summary>
-        {scripts.map((script) => <button className="tree-entry" key={script.relativePath} title={script.relativePath}
+        <summary>{bucket} <span className="tree-count">{scripts.length}</span> <Scope scope={scopes[bucket]} /></summary>
+        {visible.map((script) => <button className="tree-entry" key={script.relativePath} title={script.relativePath}
           aria-current={active?.relativePath === script.relativePath && active.root === script.root ? "true" : undefined}
           onClick={() => open(script)}><Icon name="kubejs" />
-          <span>{script.relativePath.split(`/${bucket}/`)[1]}</span>
+          <span className="kubejs-script-name">{script.relativePath.split(`/${bucket}/`)[1]}</span>
+          {errorCounts.has(script.relativePath) && <span className="kubejs-error-count"
+            title="Script errors">{errorCounts.get(script.relativePath)}</span>}
         </button>)}
-        {!scripts.length && <p className="pane-message">No scripts.</p>}
+        {!visible.length && <p className="pane-message">{query ? "No matching scripts." : "No scripts."}</p>}
       </details>;
     })}
     <details className="sidebar-group" open>

@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
-import type { ItemEntry, RecipeEntry, RecipeIngredient, RegistryKind, Snapshot } from "@lodestone/protocol";
+import type { ItemEntry, KubeJsInsertRequest, RecipeEntry, RecipeIngredient, RegistryKind, Snapshot } from "@lodestone/protocol";
 
 export const AssetRevision = createContext("0");
+
+export type KubeJsAction = (request: KubeJsInsertRequest) => Promise<void>;
 
 export type SelectEntry = (kind: RegistryKind, id: string, registry?: string) => void;
 
@@ -97,12 +99,12 @@ function ItemIcon({ id, revision, fallback }: { id: string; revision: string; fa
     src={`/api/icon?${new URLSearchParams({ item: id, v: revision })}`} onError={() => setFailed(true)} />;
 }
 
-export function CopyKubeJs({ id }: { id: string }) {
+export function CopyKubeJs({ id, onKubeJsAction }: { id: string; onKubeJsAction?: KubeJsAction }) {
   const [message, setMessage] = useState("");
   const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(reset.current), []);
   return <div className="recipe-copy">
-    <button type="button" onClick={async () => {
+    <div className="kubejs-actions"><button type="button" onClick={async () => {
       try {
         await navigator.clipboard.writeText(`event.remove({ id: ${JSON.stringify(id)} })`);
         setMessage("Copied KubeJS");
@@ -113,11 +115,14 @@ export function CopyKubeJs({ id }: { id: string }) {
         setMessage("Could not copy KubeJS.");
       }
     }}>Copy KubeJS</button>
+      {onKubeJsAction && <button type="button" onClick={() =>
+        void onKubeJsAction({ action: "remove_recipe", id })}>Remove in KubeJS</button>}
+    </div>
     <span role="status">{message}</span>
   </div>;
 }
 
-export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact, showCopy = true }: {
+export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact, showCopy = true, onKubeJsAction }: {
   recipe: RecipeEntry;
   catalog: VisualCatalog;
   onSelect: SelectEntry;
@@ -125,6 +130,7 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
   heading?: string;
   compact?: boolean;
   showCopy?: boolean;
+  onKubeJsAction?: KubeJsAction;
 }) {
   const revision = useContext(AssetRevision);
   const type = recipe.type.split(":").at(-1) ?? recipe.type;
@@ -158,7 +164,7 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
           {cookingSeconds.toFixed(1)}s · {cookingTime}t{experience > 0 && ` · ${experience} XP`}
         </small>}
       </div>
-      {showCopy && <CopyKubeJs id={recipe.id} />}
+      {showCopy && <CopyKubeJs id={recipe.id} onKubeJsAction={onKubeJsAction} />}
     </div>
     {container ? <>
       <div className={`recipe-container ${crafting ? "crafting-container" : furnace ? "furnace-container" : "smithing-container"}`}

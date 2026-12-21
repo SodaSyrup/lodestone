@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  PROTOCOL_VERSION, RELOAD_SCOPES, type InspectorEvent, type InspectorStatus, type KubeJsSummary, type Snapshot,
+  PROTOCOL_VERSION, RELOAD_SCOPES, type InspectorEvent, type InspectorStatus, type KubeJsInsertRequest, type KubeJsInsertResult, type KubeJsSummary, type Snapshot,
   type CreateVersionRequest, type CreateVersionResult, type ReleaseVersionRequest, type ReleaseVersionResult, type SnapshotMetadata, type RegistryDetail, type ReloadScope, type WorkspaceConfig,
 } from "@lodestone/protocol";
 import { Compare, CompareSidebar, getJson, snapshotLabel, type Comparison } from "./compare";
@@ -16,11 +16,11 @@ import { RunToolbar } from "./run-config";
 import { WorkspaceDialog } from "./workspace";
 import { PrismDialog } from "./prism-panel";
 import { PakkuDialog, pakkuLoaderLabels, usePakku } from "./pakku-panel";
-import { KubeJsErrors, KubeJsSidebar, type KubeJsFile } from "./kubejs-panel";
+import { errorScript, KubeJsErrors, KubeJsSidebar, type KubeJsFile } from "./kubejs-panel";
 import { WorkspaceFile } from "./workspace-file";
 import { Overlay } from "./overlay";
 import { BlockstateEditor } from "./blockstate-editor";
-import { GitDiff, GitPanel, useGit, type GitSelection } from "./git-panel";
+import { GitBranchWidget, GitDiff, GitLogPanel, GitPanel, useGit, type GitSelection } from "./git-panel";
 import { WorldData, WorldSidebar, type WorldSelection } from "./world-data";
 import { VersionDialog } from "./version-dialog";
 import { ReleaseDialog } from "./release-dialog";
@@ -36,7 +36,7 @@ interface EntryTab {
   mode: EditorMode;
 }
 
-type Panel = "pending" | "overlay" | "output" | "problems";
+type Panel = "pending" | "overlay" | "git" | "output" | "problems";
 const fileKey = "workspace-file";
 const sidebarLabels = {
   explorer: "Explorer", search: "Search", compare: "Compare Versions", git: "Source Control",
@@ -80,10 +80,14 @@ function App() {
   const [detailData, setDetailData] = useState<{ key: string; detail?: RegistryDetail; error?: string }>();
   const [tabState, setTabState] = useState<Record<string, { tabs: EntryTab[]; selected: string }>>({});
   const [documents, setDocuments] = useState<DocumentTab[]>([]);
-  const [file, setFile] = useState<{ path: string; content: string; root: string; rootKind?: KubeJsFile["root"]; revision: number; reloadScope?: ReloadScope }>();
+  const [file, setFile] = useState<{ path: string; content: string; root: string; rootKind?: KubeJsFile["root"]; revision: number; reloadScope?: ReloadScope; jumpLine?: number; jumpSeq?: number }>();
   const [fileActive, setFileActive] = useState(false);
   const [fileDirty, setFileDirty] = useState(false);
   const fileRequest = useRef(0);
+  const currentFile = useRef({ file, fileDirty });
+  currentFile.current = { file, fileDirty };
+  const insertingKubeJs = useRef(false);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [documentKey, setDocumentKey] = useState<string>();
   const [workspaceRevision, setWorkspaceRevision] = useState(Date.now);
   const [workspaceConfig, setWorkspaceConfig] = useState<WorkspaceConfig>();
@@ -131,6 +135,10 @@ function App() {
   const [kubeJs, setKubeJs] = useState<KubeJsSummary>();
   const [kubeJsError, setKubeJsError] = useState("");
   const [kubeJsRevision, setKubeJsRevision] = useState(0);
+  const scriptErrors = kubeJs?.errors.filter((error) => {
+    const script = errorScript(error, kubeJs.scripts);
+    return script && script.root === file?.rootKind && script.relativePath === file.path;
+  });
   const kubeJsErrorCount = kubeJs?.errors.length ?? 0;
   const bridgeProblems = output.filter(({ error }) => error);
 
@@ -173,30 +181,66 @@ function App() {
     if (fileFocusRequest) fileInput.current?.focus();
   }, [fileFocusRequest]);
 
-  function openKubeJsFile({ relativePath, root }: KubeJsFile) {
-    void openFile(relativePath, false, root);
+  useEffect(() => () => clearTimeout(noticeTimer.current), []);
+
+  function openKubeJsFile({ relativePath, root, line }: KubeJsFile) {
+    void openFile(relativePath, line !== undefined, root, line);
   }
 
-  async function openFile(path: string, refresh = false, rootKind?: KubeJsFile["root"]) {
-    if (path === file?.path && rootKind === file.rootKind && (!refresh || fileDirty)) {
+  async function onKubeJsAction(action: KubeJsInsertRequest) {
+    if (insertingKubeJs.current) return;
+    insertingKubeJs.current = true;
+    setNotice("");
+    try {
+      const result = await postJson<KubeJsInsertResult>("/api/kubejs/insert", action);
+      setKubeJsRevision((value) => value + 1);
+      const { file: current, fileDirty: dirty } = currentFile.current;
+      const hasDraft = dirty && current?.path === result.relativePath && current.rootKind === result.root;
+      const opened = await openFile(result.relativePath, true, result.root, hasDraft ? undefined : result.line);
+      const filename = result.relativePath.split("/").at(-1);
+      const message = hasDraft
+        ? `KubeJS snippet saved to ${filename} on disk. The open draft has unsaved changes.`
+        : `KubeJS snippet saved to ${filename}.`;
+      setNotice((current) => opened ? message : current || message);
+      clearTimeout(noticeTimer.current);
+      if (!hasDraft) noticeTimer.current = setTimeout(() => setNotice((current) => current === message ? "" : current), 3500);
+    } catch (error) {
+      setNotice((error as Error).message);
+    } finally {
+      insertingKubeJs.current = false;
+    }
+  }
+
+  async function openFile(path: string, refresh = false, rootKind?: KubeJsFile["root"], jumpLine?: number) {
+    const { file: current, fileDirty: dirty } = currentFile.current;
+    const sameFile = path === current?.path && rootKind === current.rootKind;
+    if (sameFile && (!refresh || dirty)) {
+      const jumpSeq = ++fileRequest.current;
+      if (jumpLine !== undefined) setFile({ ...current, jumpLine, jumpSeq });
       focusTab(fileKey);
       if (window.innerWidth <= 620) setSidebarOpen(false);
-      return;
+      return true;
     }
-    if (fileDirty && !window.confirm("Discard changes to the open file?")) return;
+    if (dirty && !window.confirm("Discard changes to the open file?")) return false;
     const request = ++fileRequest.current;
     setNotice("");
     try {
       const params = new URLSearchParams({ path });
       if (rootKind) params.set("rootKind", rootKind);
-      const next = await getJson<Omit<NonNullable<typeof file>, "revision">>(`/api/file?${params}`);
-      if (request !== fileRequest.current) return;
-      setFile({ ...next, revision: request });
+      const next = await getJson<Pick<NonNullable<typeof file>, "path" | "root" | "rootKind" | "content" | "reloadScope">>(`/api/file?${params}`);
+      if (request !== fileRequest.current) return false;
+      if (!dirty && currentFile.current.fileDirty) {
+        setNotice("Save or close the edited file before opening another version.");
+        return false;
+      }
+      setFile({ ...next, revision: request, jumpLine, jumpSeq: request });
       setFileDirty(false);
       focusTab(fileKey);
       if (window.innerWidth <= 620) setSidebarOpen(false);
+      return true;
     } catch (error) {
       if (request === fileRequest.current) setNotice((error as Error).message);
+      return false;
     }
   }
 
@@ -320,6 +364,12 @@ function App() {
       }
     }
   };
+
+  function openGitDiff(selection: GitSelection) {
+    const { path, commit, shortHash, staged } = selection;
+    openDocument({ key: JSON.stringify(["git", path, commit ?? null, staged ?? false]), kind: "git", selection,
+      label: `${path.split("/").at(-1)} (${commit ? shortHash ?? commit.slice(0, 7) : "Diff"})` });
+  }
 
   function openDocument(tab: DocumentTab) {
     setDocuments((tabs) => tabs.some(({ key }) => key === tab.key) ? tabs : [...tabs, tab]);
@@ -634,11 +684,10 @@ function App() {
         </div>}
         {visitedViews.includes("git") && <div className="sidebar-view" hidden={sidebarView !== "git"}>
           <GitPanel key={workspaceRevision} git={git} openWorkspace={() => setModal("bridge")}
-            openFile={(path) => openFile(path, true)} showOutput={showOutput}
+            openFile={async (path) => { await openFile(path, true); }} showOutput={showOutput}
             openRelease={busy || !activeId ? undefined : () => setModal("release")}
             selected={editor?.kind === "git" ? editor.selection : undefined}
-            openDiff={(selection) => openDocument({ key: JSON.stringify(["git", selection]), kind: "git", selection,
-              label: `${selection.path.split("/").at(-1)} (${selection.staged ? "Staged" : "Diff"})` })} />
+            openDiff={openGitDiff} />
         </div>}
         {visitedViews.includes("mods") && <div className="sidebar-view" hidden={sidebarView !== "mods"}>
           <ModsSidebar key={packPath} {...mods} pakku={pakku} activeId={editor?.kind === "mods" && !fileActive ? editor.id : undefined} open={openMod} />
@@ -686,7 +735,8 @@ function App() {
                   {snapshot ? "Block not found in this snapshot." : snapshotError || "Loading block…"}
                 </p>
               : detail ? <div className={`editor-content mode-${entry.mode.toLowerCase()}`}>
-              {entry.mode !== "JSON" && <VisualEditor detail={detail} kind={entry.kind} catalog={catalog} select={select} />}
+              {entry.mode !== "JSON" && <VisualEditor detail={detail} kind={entry.kind} catalog={catalog} select={select}
+                onKubeJsAction={packPath || instancePath ? onKubeJsAction : undefined} />}
               {entry.mode !== "Visual" && <JsonPane key={entry.key} entry={detail.entry} />}
             </div> : <p className="pane-message" role={detailError ? "alert" : "status"}>{detailError ?? "Loading entry…"}</p>}
           </>}
@@ -696,9 +746,10 @@ function App() {
         </div>
         {file && <div className="file-document" hidden={!fileActive}>
           <WorkspaceFile key={JSON.stringify([file.root, file.path, file.revision])} {...file} canReload={live && (file.reloadScope === "SERVER_DATA" || file.reloadScope === "CLIENT_ASSETS")}
-            onDirty={setFileDirty} onReload={() => setKubeJsRevision((value) => value + 1)} />
+            scriptErrors={scriptErrors} onDirty={setFileDirty} onSaved={() => setKubeJsRevision((value) => value + 1)} />
         </div>}
-        {editor?.kind === "git" && <GitDiff key={editor.key} selection={editor.selection} status={git.status} />}
+        {editor?.kind === "git" && <GitDiff key={editor.key} selection={editor.selection} git={git}
+          openFile={async (path) => { await openFile(path, true); }} />}
         {editor?.kind === "mods" && <div className="pack-document mod-document">
           {mod ? <ModCard key={editor.key} entry={mod} entries={mods.entries ?? []} icons={mods.icons}
             onSave={mods.onSave} pakku={pakku} open={openMod} /> : <p className="pane-message"
@@ -716,7 +767,9 @@ function App() {
         <div className="sidebar-heading">References &amp; Metadata</div>
         <div className="sidebar-scroll">
           {detail && entry && entry.kind !== "blocks" && !editor && !fileActive
-            ? <Inspector detail={detail} kind={entry.kind} catalog={catalog} select={select} />
+            ? <Inspector detail={detail} kind={entry.kind} catalog={catalog} select={select}
+              openKubeJsFile={openKubeJsFile} kubeJsRevision={`${workspaceRevision}:${kubeJsRevision}`}
+              onKubeJsAction={packPath || instancePath ? onKubeJsAction : undefined} />
             : <p className="pane-message">{editor?.kind === "compare" ? "Open a changed entry to view its references." : "Select an entry to view its references."}</p>}
         </div>
       </aside>}
@@ -725,14 +778,16 @@ function App() {
       <div className="panel-tabs">
         <button aria-pressed={panel === "pending"} onClick={() => setPanel("pending")}>Pending Changes <span>{pending.length}</span></button>
         <button aria-pressed={panel === "overlay"} onClick={() => setPanel("overlay")}>Overlay</button>
+        <button aria-pressed={panel === "git"} onClick={() => setPanel("git")}>Git</button>
         <button aria-pressed={panel === "output"} onClick={() => setPanel("output")}>Bridge Output</button>
         <button aria-pressed={panel === "problems"} onClick={() => setPanel("problems")}>Problems <span>{bridgeProblems.length + kubeJsErrorCount}</span></button>
         <button className="icon-button panel-close" aria-label="Close Bottom Panel" title="Close Bottom Panel"
           onClick={() => setPanelOpen(false)}><Icon name="close" /></button>
       </div>
-      <div className="panel-body">
-        {panel === "pending" && <PendingChanges fileInput={fileInput} status={status} busy={busy} reload={reload} openFile={openFile} />}
+      <div className={panel === "git" ? "panel-body git-panel-body" : "panel-body"}>
+        {panel === "pending" && <PendingChanges fileInput={fileInput} status={status} busy={busy} reload={reload} openFile={async (path) => { await openFile(path); }} />}
         {panel === "overlay" && <Overlay revision={revision} live={live} />}
+        {panel === "git" && <GitLogPanel key={workspaceRevision} git={git} openDiff={openGitDiff} />}
         {panel === "output" && <BridgeOutput output={output} empty="Waiting for Bridge events." />}
         {panel === "problems" && <>
           {!!kubeJs?.errors.length && <KubeJsErrors errors={kubeJs.errors} scripts={kubeJs.scripts} open={openKubeJsFile} />}
@@ -744,12 +799,9 @@ function App() {
       <span className="connection"><span className={`status-dot ${live ? "live" : ""}`} />{connection}</span>
       {status && <><span>{version}</span><span>MC {status.snapshot.minecraftVersion}
         {status.snapshot.loader && ` · ${pakkuLoaderLabels[status.snapshot.loader]}`}</span></>}
-      {git.status?.isRepo && <button className="git-status-button" onClick={() => showSidebar("git")}
-        title={git.status.upstream ? `Source Control · ${git.status.upstream}` : "Source Control"}>
-        <Icon name="git" />{git.status.branch ?? "Detached HEAD"}
-        {git.status.ahead > 0 && <span aria-label={`${git.status.ahead} commits ahead`}>↑{git.status.ahead}</span>}
-        {git.status.behind > 0 && <span aria-label={`${git.status.behind} commits behind`}>↓{git.status.behind}</span>}
-      </button>}
+      <GitBranchWidget key={workspaceRevision} git={git} showOutput={showOutput}
+        openLog={() => { setPanel("git"); setPanelOpen(true); }}
+        openRelease={busy || !activeId ? undefined : () => setModal("release")} />
       {status?.sample && <span>Sample</span>}
       <span className="status-fill" />
       {snapshot && <span className="registry-summary">{[...registryKinds, "blocks" as const].map((kind) =>

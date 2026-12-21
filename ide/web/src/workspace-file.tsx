@@ -1,14 +1,33 @@
 import { lazy, Suspense, useRef, useState } from "react";
 
-import type { KubeJsScriptEntry, ReloadScope } from "@lodestone/protocol";
+import type { KubeJsLogError, KubeJsScriptBucket, KubeJsScriptEntry, ReloadScope } from "@lodestone/protocol";
 import { postJson } from "./api";
 import { Scope } from "./editor";
 
 const CodeEditor = lazy(() => import("./code-editor"));
 
-export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canReload, onDirty, onReload }: {
+const recipes = (statement: string) => `ServerEvents.recipes(event => {\n  ${statement}\n})`;
+const snippets: Record<KubeJsScriptBucket, Record<string, string>> = {
+  server_scripts: {
+    "Remove Recipe": recipes("event.remove({ id: 'minecraft:stick' })"),
+    Shaped: recipes("event.shaped('minecraft:stick', ['P', 'P'], { P: 'minecraft:oak_planks' })"),
+    Shapeless: recipes("event.shapeless('minecraft:stick', ['minecraft:oak_planks'])"),
+    Smelting: recipes("event.smelting('minecraft:glass', 'minecraft:sand')"),
+    "Add Tag": "ServerEvents.tags('item', event => {\n  event.add('c:custom', 'minecraft:stone')\n})",
+  },
+  client_scripts: {
+    Tooltip: "ItemEvents.modifyTooltips(event => {\n  event.add('minecraft:stone', Text.gray('Custom tooltip'))\n})",
+  },
+  startup_scripts: {
+    "Custom Item": "StartupEvents.registry('item', event => {\n  event.create('custom_item')\n})",
+    "Custom Block": "StartupEvents.registry('block', event => {\n  event.create('custom_block')\n})",
+  },
+};
+
+export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canReload, onDirty, onSaved, jumpLine, jumpSeq, scriptErrors }: {
   path: string; content: string; root: string; rootKind?: KubeJsScriptEntry["root"]; reloadScope?: ReloadScope;
-  canReload: boolean; onDirty: (dirty: boolean) => void; onReload: () => void;
+  jumpLine?: number; jumpSeq?: number; scriptErrors?: KubeJsLogError[];
+  canReload: boolean; onDirty: (dirty: boolean) => void; onSaved: () => void;
 }) {
   const [original, setOriginal] = useState(content);
   const [draft, setDraft] = useState(content);
@@ -16,6 +35,11 @@ export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canR
   const saving = useRef(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+
+  const [appendSnippet, setAppendSnippet] = useState<{ text: string; seq: number }>();
+  const [errorJump, setErrorJump] = useState<{ line: number; sourceSeq?: number; seq: number }>();
+  const bucket = rootKind && (Object.keys(snippets) as KubeJsScriptBucket[]).find((key) => path.includes(`/${key}/`));
+  const targetLine = errorJump && errorJump.sourceSeq === jumpSeq ? errorJump.line : jumpLine;
 
   async function save(next: string, syncAndReload: boolean) {
     if (saving.current) return;
@@ -27,7 +51,7 @@ export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canR
         path, root, rootKind, content: next, original, syncAndReload,
       });
       setOriginal(next);
-      if (syncAndReload) onReload();
+      if (rootKind) onSaved();
       onDirty(draftRef.current !== next);
       setMessage(result.reloadError ? `Saved. ${result.reloadError}` : result.reloaded ? "Saved and reloaded." : "Saved.");
     } catch (error) {
@@ -46,8 +70,22 @@ export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canR
       <button className="primary-button" disabled={busy || draft === original} onClick={() => void save(draft, false)}>Save</button>
       {canReload && <button disabled={busy} onClick={() => void save(draft, true)}>Save and Reload</button>}
     </div>
+    {bucket && <div className="kubejs-snippets" role="group" aria-label="KubeJS Snippets">
+      <strong>KubeJS Snippets</strong>
+      {Object.entries(snippets[bucket]).map(([label, text]) => <button key={label}
+        onClick={() => setAppendSnippet((previous) => ({ text, seq: (previous?.seq ?? 0) + 1 }))}>+ {label}</button>)}
+    </div>}
+    {!!scriptErrors?.length && <details className="kubejs-file-errors">
+      <summary>{scriptErrors.length} script {scriptErrors.length === 1 ? "error" : "errors"}</summary>
+      <ul className="kubejs-errors">{scriptErrors.map(({ line, message }, index) => <li key={index}>
+        {line && <button className="reference-link" onClick={() =>
+          setErrorJump((previous) => ({ line, sourceSeq: jumpSeq, seq: (previous?.seq ?? 0) + 1 }))}>Line {line}</button>}
+        <span>{message}</span>
+      </li>)}</ul>
+    </details>}
     <Suspense fallback={<p role="status">Loading editor…</p>}>
-      <CodeEditor name={path} content={content} onChange={(next) => {
+      <CodeEditor name={path} content={content} jumpLine={targetLine}
+        jumpSeq={(jumpSeq ?? 0) + (errorJump?.seq ?? 0)} appendSnippet={appendSnippet} onChange={(next) => {
         draftRef.current = next;
         setDraft(next);
         onDirty(next !== original);

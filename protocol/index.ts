@@ -19,6 +19,30 @@ export interface KubeJsScriptEntry {
   sizeBytes: number;
 }
 
+export interface KubeJsReference {
+  relativePath: string;
+  root: "pack" | "instance";
+  bucket: KubeJsScriptBucket;
+  line: number;
+  preview: string;
+}
+
+export type KubeJsInsertAction = "remove_recipe" | "remove_output" | "add_tooltip" | "add_tag" | "remove_tag";
+
+export interface KubeJsInsertRequest {
+  action: KubeJsInsertAction;
+  id: string;
+  tagId?: string;
+  tooltip?: string;
+}
+
+export interface KubeJsInsertResult {
+  relativePath: string;
+  root: "pack" | "instance";
+  line: number;
+  created: boolean;
+}
+
 export interface KubeJsLogError {
   bucket: KubeJsScriptBucket;
   file?: string;
@@ -658,12 +682,24 @@ export interface GitFileChange {
   untracked: boolean;
 }
 
+export interface GitRefBadge {
+  name: string;
+  kind: "head" | "local" | "remote" | "tag";
+}
+
 export interface GitCommitEntry {
   hash: string;
   shortHash: string;
+  parents: string[];
+  refs: GitRefBadge[];
   subject: string;
   author: string;
   date: string;
+}
+
+export interface GitCommitDetail extends GitCommitEntry {
+  body: string;
+  files: Array<{ path: string; status: string }>;
 }
 
 export interface GitStatusSummary {
@@ -674,6 +710,7 @@ export interface GitStatusSummary {
   ahead: number;
   behind: number;
   branches: string[];
+  remoteBranches?: string[];
   hasUncommittedChanges?: boolean;
   files: GitFileChange[];
   commits: GitCommitEntry[];
@@ -682,5 +719,6 @@ export interface GitStatusSummary {
 export interface GitDiffResult {
   path: string;
   staged: boolean;
+  commit?: string;
   diff: string;
 }
