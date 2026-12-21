@@ -1,11 +1,28 @@
 import type { ModAuditEntry, ModEntry, PackNoteEntry, PakkuSummary, Snapshot } from "@lodestone/protocol";
 import { normalizeModId as normalize } from "./pakku";
 
+function dependencyId(dependency: ModEntry["dependencies"] extends (infer T)[] | undefined ? T : never): string | undefined {
+  const value = dependency as { id?: string; modId?: string };
+  return value.id ?? value.modId;
+}
+
+function dependencyRequired(dependency: ModEntry["dependencies"] extends (infer T)[] | undefined ? T : never): boolean {
+  const value = dependency as { required?: boolean; mandatory?: boolean };
+  return (value.required ?? value.mandatory) !== false;
+}
+
 export function modAudit(snapshot: Snapshot, pakku: PakkuSummary, notes: PackNoteEntry[]): ModAuditEntry[] {
   const mods = new Map<string, ModEntry>();
   const aliases = new Map<string, string>();
   for (const mod of snapshot.mods ?? []) {
-    mods.set(mod.id, mod);
+    if (!mod?.id) continue;
+    const normalizedDeps = (mod.dependencies ?? [])
+      .map((dep) => {
+        const id = dependencyId(dep);
+        return id ? { id, required: dependencyRequired(dep) } : undefined;
+      })
+      .filter((dep): dep is NonNullable<typeof dep> => dep !== undefined);
+    mods.set(mod.id, { ...mod, name: mod.name || mod.id, dependencies: normalizedDeps });
     aliases.set(normalize(mod.id), mod.id);
   }
   const references = new Map<string, number>();
@@ -48,8 +65,10 @@ export function modAudit(snapshot: Snapshot, pakku: PakkuSummary, notes: PackNot
   }
   const requiredBy = new Map<string, Set<string>>();
   for (const mod of mods.values()) for (const dependency of mod.dependencies ?? []) {
-    const id = aliases.get(normalize(dependency.id)) ?? dependency.id;
-    if (id === mod.id || dependency.required === false) continue;
+    const depId = dependencyId(dependency);
+    if (!depId) continue;
+    const id = aliases.get(normalize(depId)) ?? depId;
+    if (id === mod.id || !dependencyRequired(dependency)) continue;
     const dependents = requiredBy.get(id) ?? new Set<string>();
     dependents.add(mod.id);
     requiredBy.set(id, dependents);
