@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import type { Loader, PakkuSummary, WorkspaceConfig } from "@lodestone/protocol";
-import { object, readJson, string } from "./local-json";
+import type { Loader, PakkuProject, PakkuSummary, WorkspaceConfig } from "@lodestone/protocol";
+import { object, readJson, string, writeJson } from "./local-json";
 
 const platforms = ["modrinth", "curseforge"];
 
@@ -23,10 +23,6 @@ function readPackFile(path: string) {
 }
 
 type PakkuPack = PakkuSummary & {
-  name?: string;
-  version?: string;
-  author?: string;
-  minecraftVersion?: string;
   loader: Loader | null;
   jarProjects: Map<string, string>;
   aliases: Map<string, string>;
@@ -38,36 +34,45 @@ export const normalizeModId = (id: string) => id.toLowerCase().replace(/[-_ ]/g,
 export function readPakkuPack(packPath: string | null): PakkuPack {
   const jarProjects = new Map<string, string>();
   const aliases = new Map<string, string>();
-  if (!packPath) return { detected: false, packPath, projectCount: 0, mods: [], loader: null, jarProjects, aliases };
+  if (!packPath) return { detected: false, packPath, projectCount: 0, hasManifest: false, hasLockfile: false, projects: [], mods: [], loader: null, jarProjects, aliases };
   const manifest = join(packPath, "pakku.json");
   const lock = join(packPath, "pakku-lock.json");
   const config = readPackFile(manifest);
   const locked = readPackFile(lock);
-  const minecraftVersions = list(locked.mc_versions).flatMap((value) => string(value) ?? []);
-  const loaders = object(locked.loaders);
+  const hasManifest = existsSync(manifest);
+  const hasLockfile = existsSync(lock);
+  const minecraftVersions = list(config.mc_versions ?? locked.mc_versions).flatMap((value) => string(value) ?? []);
+  const loaders = Object.fromEntries(Object.entries({ ...object(locked.loaders), ...object(config.loaders) })
+    .flatMap(([key, value]) => typeof value === "string" ? [[key, value]] : []));
+  const overrides = object(config.projects);
   const loader = loaders.neoforge ? "neoforge" : loaders.fabric ? "fabric" : null;
   const projects = list(locked.projects).map(object);
   const platformIds = new Map<string, string>();
   const lockIds = new Map<string, string>();
   const entries = projects.flatMap((project) => {
     const id = platformValue(project.slug) ?? string(project.pakku_id);
-    if (!id || string(project.type)?.toUpperCase() !== "MOD") return [];
+    if (!id) return [];
     const key = string(project.pakku_id);
     if (key) lockIds.set(key, id);
     for (const platform of platforms) {
       const remoteId = projectId(object(project.id)[platform]);
       if (remoteId) platformIds.set(`${platform}:${remoteId}`, id);
       const slug = string(object(project.slug)[platform]);
-      if (slug) aliases.set(normalizeModId(slug), id);
+      if (slug && string(project.type)?.toUpperCase() === "MOD") aliases.set(normalizeModId(slug), id);
     }
     const files = list(project.files).map(object);
     for (const file of files) {
       const name = string(file.file_name);
-      if (name) jarProjects.set(name.toLowerCase(), id);
+      if (name && string(project.type)?.toUpperCase() === "MOD") jarProjects.set(name.toLowerCase(), id);
     }
     return [{ id, project, files }];
   });
-  const mods = entries.map(({ id, project, files }) => {
+  const configuredIds = new Set<string>();
+  const details: PakkuProject[] = entries.map(({ id, project, files }) => {
+    const keys = projectKeys(id, project);
+    const configured = keys.filter((key) => Object.hasOwn(overrides, key));
+    for (const key of configured) configuredIds.add(key);
+    const settings = object(overrides[configured[0]]);
     const dependencies = files.flatMap((file) => list(file.required_dependencies).flatMap((raw) => {
       const dependency = object(raw);
       const platform = string(dependency.type) ?? string(file.type);
@@ -80,17 +85,99 @@ export function readPakkuPack(packPath: string | null): PakkuPack {
       const dependency = key && lockIds.get(key);
       if (dependency && dependency !== id) dependencies.push(dependency);
     }
-    const sources = [...new Set(files.flatMap((file) => string(file.type) ?? []))];
+    const sources = projectSources(project, files);
     const first = files[0];
     const fileName = string(first?.file_name);
     const version = fileName && versionFromFileName(fileName, [...minecraftVersions, ...list(first?.mc_versions)]);
-    return { id, name: platformValue(project.name), side: string(project.side)?.toLowerCase(),
+    return { id, name: platformValue(project.name), type: string(settings.type ?? project.type)?.toUpperCase(),
+      side: (string(settings.side) ?? string(project.side))?.toLowerCase(), fileName,
+      modrinthSlug: string(object(project.slug).modrinth), curseforgeSlug: string(object(project.slug).curseforge),
       source: sources.join(", ") || undefined, version: version || projectId(first?.id),
       dependencies: [...new Set(dependencies)] };
   });
-  return { detected: existsSync(manifest) || existsSync(lock), packPath, projectCount: projects.length, mods,
+  for (const [id, settings] of Object.entries(overrides)) {
+    if (configuredIds.has(id)) continue;
+    const project = object(settings);
+    details.push({ id, type: string(project.type)?.toUpperCase(), side: string(project.side)?.toLowerCase() });
+  }
+  return { detected: hasManifest || hasLockfile, hasManifest, hasLockfile, packPath,
+    projectCount: details.length, projects: details, mods: details.filter(({ type }) => type === "MOD"),
+    target: string(config.target) ?? string(locked.target), mcVersions: minecraftVersions, loaders,
+    overrideDirs: ["overrides", "client_overrides", "server_overrides"]
+      .flatMap((key) => list(config[key]).flatMap((value) => string(value) ?? [])),
     name: string(config.name), version: string(config.version), author: string(config.author),
     minecraftVersion: minecraftVersions[0], loader, jarProjects, aliases };
+}
+
+function projectKeys(id: string, project: Record<string, unknown>) {
+  return [id, ...platforms.flatMap((platform) => [
+    string(object(project.slug)[platform]), projectId(object(project.id)[platform]),
+  ]), string(project.pakku_id)].filter((key): key is string => !!key);
+}
+
+function projectSources(project: Record<string, unknown>, files: Record<string, unknown>[]) {
+  return [...new Set([
+    ...files.flatMap((file) => string(file.type) ?? []),
+    ...platforms.filter((platform) => object(project.slug)[platform] || object(project.id)[platform]),
+  ])];
+}
+
+function readManifest(packPath: string | null) {
+  if (!packPath) throw new Error("Set the pack source folder first.");
+  const path = join(packPath, "pakku.json");
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error("The pack source folder must contain a regular pakku.json file.");
+  }
+  const config = readJson(path);
+  if (!config || typeof config !== "object" || Array.isArray(config)) {
+    throw new Error("pakku.json must contain a JSON object.");
+  }
+  return { path, config: object(config) };
+}
+
+export function updatePakkuMetadata(packPath: string | null, body: Record<string, unknown>) {
+  const { path, config } = readManifest(packPath);
+  let changed = false;
+  for (const key of ["name", "version", "author"]) {
+    if (!Object.hasOwn(body, key)) continue;
+    const value = body[key];
+    if (typeof value !== "string" || /[\x00-\x1f]/.test(value)) {
+      throw new Error("Enter valid pack metadata.");
+    }
+    const next = value.trim();
+    if (config[key] !== next) {
+      config[key] = next;
+      changed = true;
+    }
+  }
+  if (changed) writeJson(path, config);
+  return pakkuSummary(packPath);
+}
+
+export function updatePakkuProjectSide(packPath: string | null, { id, side }: Record<string, unknown>) {
+  if (typeof id !== "string" || !id.trim() || (side !== "BOTH" && side !== "CLIENT" && side !== "SERVER")) {
+    throw new Error("Enter a project ID and a valid side.");
+  }
+  const { path, config } = readManifest(packPath);
+  const projects = object(config.projects);
+  if (config.projects !== undefined && projects !== config.projects) {
+    throw new Error("The projects field in pakku.json must contain a JSON object.");
+  }
+  const locked = readPackFile(join(dirname(path), "pakku-lock.json"));
+  const project = list(locked.projects).map(object).find((project) => {
+    const key = platformValue(project.slug) ?? string(project.pakku_id);
+    return key && projectKeys(key, project).includes(id);
+  });
+  const primary = project && (platformValue(project.slug) ?? string(project.pakku_id));
+  const key = project && primary ? projectKeys(primary, project).find((key) => Object.hasOwn(projects, key)) ?? primary : id;
+  if (!project && !Object.hasOwn(projects, key)) throw new Error("Pakku project not found.");
+  const existing = Object.hasOwn(projects, key) ? projects[key] : undefined;
+  if (existing !== undefined && object(existing) !== existing) {
+    throw new Error("The Pakku project settings must contain a JSON object.");
+  }
+  config.projects = { ...projects, [key]: { ...object(existing), side } };
+  writeJson(path, config);
+  return pakkuSummary(packPath);
 }
 
 export function versionFromFileName(file: string, minecraftVersions: unknown[]) {

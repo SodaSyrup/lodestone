@@ -1,5 +1,5 @@
 import type { CliActionResult, WorkspaceConfig } from "@lodestone/protocol";
-import { listPrismInstances } from "./prism";
+import { findPrismInstance } from "./prism";
 
 const pakkuActions = {
   add: { command: "add", option: /^(?:-D|--no-deps|--type=(?:mod|resourcepack|datapack|shaderpack))$/, projects: true },
@@ -74,15 +74,15 @@ export async function launchPrism(workspace: WorkspaceConfig, body: Record<strin
   if (typeof instanceDir !== "string" || !instanceDir || instanceDir.startsWith("-") || /[\x00-\x1f]/.test(instanceDir)) {
     throw new Error("Select a valid Prism instance.");
   }
-  const { root, groups } = listPrismInstances(workspace.prismRoot);
-  const instance = groups.flatMap(({ instances }) => instances)
-    .find(({ id, instancePath }) => id === instanceDir || instancePath === instanceDir || `${root}/instances/${id}` === instanceDir);
-  if (!root || !instance || instance.id.startsWith("-") || /[\x00-\x1f]/.test(instance.id)) {
-    throw new Error("Select an instance from the Prism Launcher folder.");
+  const { root, instance } = findPrismInstance(workspace.prismRoot, instanceDir);
+  if (instance.id.startsWith("-") || /[\x00-\x1f]/.test(instance.id)) {
+    throw new Error("Select a valid Prism instance.");
   }
-  const executable = Bun.which("prismlauncher");
-  if (!executable) throw new Error("Install Prism Launcher and add it to PATH.");
-  const args = [executable, "--dir", root, "--launch", instance.id];
+  const executable = workspace.prismExecutable ?? Bun.which("prismlauncher");
+  const flatpak = executable ? null : Bun.which("flatpak");
+  const command = executable ? [executable] : flatpak ? [flatpak, "run", "org.prismlauncher.PrismLauncher"] : null;
+  if (!command) throw new Error("Install Prism Launcher or set its executable in Prism Manager.");
+  const args = [...command, "--dir", root, "--launch", instance.id];
   const running = start(args, root, output);
   const launched = { ok: true, command: args.join(" "), running: true } as const;
   return Promise.race([running, Bun.sleep(500).then(() => launched)]);

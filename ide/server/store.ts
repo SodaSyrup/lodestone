@@ -108,6 +108,14 @@ export class RegistryStore {
     return true;
   }
 
+  setActiveVersionLabel(versionLabel: string) {
+    const header = this.header();
+    if (!header || header.metadata.frozen) return;
+    header.metadata.versionLabel = versionLabel;
+    this.db.query("UPDATE snapshots SET version_label = ?, json = ? WHERE id = ?")
+      .run(versionLabel, JSON.stringify(header), header.metadata.id);
+  }
+
   save(snapshot: Snapshot, activate = false) {
     const { items, tags, recipes, ...header } = snapshot;
     const { metadata } = header;

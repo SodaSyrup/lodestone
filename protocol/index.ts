@@ -287,6 +287,7 @@ export interface WorkspaceConfig {
   packPath: string | null;
   instancePath: string | null;
   prismRoot: string | null;
+  prismExecutable?: string | null;
 }
 
 export interface PrismInstance {
@@ -297,6 +298,11 @@ export interface PrismInstance {
   loader: Loader | null;
   loaderVersion: string | null;
   hasBridge: boolean;
+  bridgeInstalled: boolean;
+  minMemoryMb?: number;
+  maxMemoryMb?: number;
+  javaPath?: string;
+  notes?: string;
 }
 
 export interface PrismGroupSummary {
@@ -310,6 +316,33 @@ export interface CreatePrismInstanceRequest {
   loader: Loader;
   loaderVersion?: string;
   group?: string;
+  installBridge?: boolean;
+  minMemoryMb?: number;
+  maxMemoryMb?: number;
+  linkAsActive?: boolean;
+}
+
+export interface UpdatePrismInstanceRequest {
+  dir: string;
+  name?: string;
+  group?: string | null;
+  minMemoryMb?: number;
+  maxMemoryMb?: number;
+  javaPath?: string;
+  notes?: string;
+}
+
+export interface PakkuProject {
+  id: string;
+  name?: string;
+  type?: string;
+  fileName?: string;
+  side?: string;
+  version?: string;
+  source?: string;
+  dependencies?: string[];
+  modrinthSlug?: string;
+  curseforgeSlug?: string;
 }
 
 export interface PakkuSummary {
@@ -319,9 +352,16 @@ export interface PakkuSummary {
   name?: string;
   version?: string;
   author?: string;
+  target?: string;
+  mcVersions?: string[];
+  loaders?: Record<string, string>;
+  hasManifest: boolean;
+  hasLockfile: boolean;
+  overrideDirs?: string[];
   minecraftVersion?: string;
   loader?: Loader | null;
-  mods: Array<{ id: string; name?: string; side?: string; version?: string; source?: string; dependencies?: string[] }>;
+  projects: PakkuProject[];
+  mods: PakkuProject[];
 }
 
 export interface PackNoteEntry {

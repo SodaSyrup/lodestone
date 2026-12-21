@@ -8,8 +8,8 @@ import { versionDiff } from "./diff";
 import { isRegistryKind, isSampleSnapshot, RegistryStore } from "./store";
 
 import { dataDir, object, readJson, string, writeJson } from "./local-json";
-import { createPrismInstance, listPrismInstances } from "./prism";
-import { pakkuSummary, syncOverrides } from "./pakku";
+import { createPrismInstance, installBridgeToInstance, listPrismInstances, PrismNotFound, updatePrismInstance } from "./prism";
+import { pakkuSummary, syncOverrides, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
 import { loadNotes, saveNote } from "./pack-meta";
 import { modAudit } from "./audit";
 import { progression } from "./progression";
@@ -29,6 +29,7 @@ let workspace: WorkspaceConfig = {
   packPath: string(saved.packPath) ?? null,
   instancePath: string(Bun.env.LODESTONE_INSTANCE_PATH) ?? string(saved.instancePath) ?? null,
   prismRoot: string(saved.prismRoot) ?? null,
+  prismExecutable: string(saved.prismExecutable) ?? null,
 };
 
 function activeSnapshot() {
@@ -194,6 +195,22 @@ async function executeRunConfig(config: RunConfig): Promise<RunConfigExecutionRe
   }
 }
 
+function saveWorkspace(updated: WorkspaceConfig, scan = true) {
+  if (scan && workspaceRoot(updated)) scanWorkspace(updated);
+  else if (scan && workspaceRoot(workspace)) store.activate(sampleId);
+  writeJson(workspaceFile, updated);
+  const rootChanged = workspaceRoot(workspace) !== workspaceRoot(updated);
+  if (workspace.packPath !== updated.packPath || workspace.instancePath !== updated.instancePath) {
+    reconciliationIssues = [];
+    workspaceGeneration++;
+    bridge?.close();
+    bridge = undefined;
+  }
+  workspace = updated;
+  if (rootChanged) watcher.start(workspaceRoot(workspace));
+  publish();
+}
+
 async function post(request: Request, path: string) {
   if (path === "/api/workspace/rescan") {
     if (!workspaceRoot(workspace)) return failure("Set a pack or instance folder first.");
@@ -248,19 +265,15 @@ async function post(request: Request, path: string) {
       const error = validateMinecraftJar(updated.minecraftJarPath);
       if (error) return failure(error);
     }
-    if (workspaceRoot(updated)) scanWorkspace(updated);
-    else if (workspaceRoot(workspace)) store.activate(sampleId);
-    writeJson(workspaceFile, updated);
-    const rootChanged = workspaceRoot(workspace) !== workspaceRoot(updated);
-    if (workspace.packPath !== updated.packPath || workspace.instancePath !== updated.instancePath) {
-      reconciliationIssues = [];
-      workspaceGeneration++;
-      bridge?.close();
-      bridge = undefined;
+    if (Object.hasOwn(body, "prismExecutable")) {
+      const value = body.prismExecutable;
+      if (value !== null && (typeof value !== "string" || /[\x00-\x1f]/.test(value))) {
+        return failure("Enter a valid Prism executable path or command.");
+      }
+      updated.prismExecutable = string(value) ?? null;
     }
-    workspace = updated;
-    if (rootChanged) watcher.start(workspaceRoot(workspace));
-    publish();
+    const scan = ["packPath", "instancePath", "minecraftJarPath"].some((key) => Object.hasOwn(body, key));
+    saveWorkspace(updated, scan);
     return Response.json(workspace);
   }
   if (path === "/api/file") {
@@ -302,6 +315,15 @@ async function post(request: Request, path: string) {
     const result = await launchPrism(workspace, body, cliOutput);
     return Response.json(result, { status: "running" in result ? 202 : 200 });
   }
+  if (path === "/api/pakku/metadata" || path === "/api/pakku/project-side") {
+    if (cliRunning) return failure("A command is already running.", 409);
+    if (path === "/api/pakku/project-side") return Response.json(updatePakkuProjectSide(workspace.packPath, body));
+
+    const summary = updatePakkuMetadata(workspace.packPath, body);
+    if (store.activeId.startsWith("workspace-")) store.setActiveVersionLabel(summary.version ?? "working");
+    publish();
+    return Response.json(summary);
+  }
   if (path === "/api/cli/pakku") {
     if (cliRunning) return failure("A command is already running.", 409);
     cliRunning = true;
@@ -313,7 +335,13 @@ async function post(request: Request, path: string) {
   }
   if (path === "/api/workspace/sync-overrides") return Response.json(syncOverrides(workspace));
   if (path === "/api/prism/instances") {
-    return Response.json(await createPrismInstance(workspace.prismRoot, body), { status: 201 });
+    const instance = await createPrismInstance(workspace.prismRoot, body);
+    if (body.linkAsActive === true) saveWorkspace({ ...workspace, instancePath: instance.instancePath });
+    return Response.json(instance, { status: 201 });
+  }
+  if (path === "/api/prism/instances/update") return Response.json(updatePrismInstance(workspace.prismRoot, body));
+  if (path === "/api/prism/instances/install-bridge") {
+    return Response.json(installBridgeToInstance(workspace.prismRoot, body.dir));
   }
   if (path === "/api/notes") return Response.json(saveNote(workspace.packPath, body));
   if (path === "/api/snapshots/active") {
@@ -401,6 +429,7 @@ const server = Bun.serve({
         }
         return await post(request, url.pathname);
       } catch (error) {
+        if (error instanceof PrismNotFound) return failure(error.message, 404);
         if ((error as NodeJS.ErrnoException).code === "EEXIST") return failure("A folder with this name already exists.", 409);
         return failure(error instanceof Error ? error.message : "Could not complete the request.");
       }

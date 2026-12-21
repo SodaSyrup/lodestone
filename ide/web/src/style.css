@@ -702,3 +702,68 @@ dialog form, dialog label { display: grid; gap: 8px; }
 @media (max-width: 380px) {
   .brand strong, .title-connection { display: none; }
 }
+
+.prism-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+  container-type: inline-size;
+}
+.prism-panel > * + * { margin-top: 12px; }
+.prism-settings, .prism-form, .prism-instance {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 10px;
+}
+.prism-settings {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+}
+.prism-settings > .prism-actions { grid-column: 2; }
+.prism-content {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.prism-list { flex: 1 1 310px; min-width: 0; }
+.prism-list, .prism-group { display: grid; gap: 8px; }
+.prism-row, .prism-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.prism-row { justify-content: space-between; }
+.prism-row input { flex: 1; }
+.prism-instance { display: grid; gap: 6px; overflow-wrap: anywhere; }
+.prism-instance:has(button[aria-expanded="true"]) { border-color: var(--quiet); }
+.prism-form { flex: 1 1 270px; max-width: 360px; min-width: 0; }
+.prism-form fieldset { display: grid; gap: 8px; min-width: 0; padding: 8px 0 0; margin: 0; border: 0; }
+.prism-form label { display: grid; gap: 3px; }
+.prism-form .prism-check { display: flex; align-items: center; }
+.prism-form textarea { resize: vertical; }
+.prism-form fieldset > button { justify-self: start; }
+.prism-memory { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@container (max-width: 610px) {
+  .prism-form { max-width: none; order: -1; }
+}
+@container (max-width: 375px) {
+  .prism-settings { grid-template-columns: minmax(0, 1fr); }
+  .prism-settings > .prism-actions { grid-column: 1; }
+}
+
+.pakku-card {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 10px;
+}
+.pakku-metadata { align-items: end; border: 0; margin: 0; padding: 0; min-width: 0; }
+.pakku-metadata label { display: grid; gap: 4px; flex: 1 1 120px; min-width: 0; }
+.pakku-metadata input, .pakku-add input { min-width: 0; }
+.pakku-badges { margin-top: 8px; }
+.pakku-add { flex: 1 1 235px; }
+.pakku-add input { flex: 1; }
+.pakku-filters, .pakku-projects, .pakku-project-info { display: grid; gap: 6px; }
+.pakku-filters .pills > span { min-width: 32px; color: var(--muted); }
+.pakku-project { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.pakku-project-info { min-width: 0; overflow-wrap: anywhere; }
+.pakku-project-info > small { color: var(--muted); }

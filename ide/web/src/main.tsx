@@ -14,6 +14,8 @@ import { SetupGate } from "./setup-gate";
 import { MenuBar, type Menu } from "./menubar";
 import { RunToolbar } from "./run-config";
 import { WorkspaceDialog } from "./workspace";
+import { PrismPanel } from "./prism-panel";
+import { PakkuPanel } from "./pakku-panel";
 import { WorkspaceFile } from "./workspace-file";
 import { Overlay } from "./overlay";
 import { BlockstateEditor } from "./blockstate-editor";
@@ -33,6 +35,8 @@ interface EntryTab {
 
 type Panel = "pending" | "overlay" | "output" | "problems";
 const fileKey = "workspace-file";
+const prismKey = "prism-launcher";
+const pakkuKey = "pakku";
 const sidebarLabels = {
   explorer: "Explorer", search: "Search", compare: "Compare Versions", git: "Source Control",
   mods: "Mods & Audit", progression: "Progression", world: "World & Data",
@@ -43,6 +47,7 @@ type DocumentTab = { key: string; label: string } & (
   | { kind: "git"; selection: GitSelection }
   | { kind: "mods"; id: string }
   | { kind: "progression" }
+  | { kind: "prism" | "pakku" }
   | { kind: "world"; selection: WorldSelection }
 );
 
@@ -116,7 +121,6 @@ function App() {
   const copyId = editor?.kind === "mods" ? editor.id : activeEntry?.id;
   const hasTabs = !!(workspace.tabs.length || file || documents.length);
   const { packPath, instancePath } = workspaceConfig ?? {};
-  const gitUnavailable = !git.status?.isRepo || git.busy || busy;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -279,6 +283,14 @@ function App() {
     setDocumentKey(tab.key);
     setFileActive(false);
     if (window.innerWidth <= 620) setSidebarOpen(false);
+  }
+
+  function openPrism() {
+    openDocument({ key: prismKey, kind: "prism", label: "Prism Launcher" });
+  }
+
+  function openPakku() {
+    openDocument({ key: pakkuKey, kind: "pakku", label: "Pakku" });
   }
 
   function focusTab(key: string) {
@@ -466,6 +478,10 @@ function App() {
     ] },
     { label: "Workspace", items: [
       { label: "Workspace Settings...", run: () => setModal("bridge") },
+      { label: "Prism Launcher...", run: openPrism },
+      { label: "Pakku...", run: openPakku },
+      { label: "Git Source Control", run: () => showSidebar("git") },
+      null,
       { label: "Rescan Pack & JARs", disabled: busy || !(packPath || instancePath), run: () => runWorkspaceAction("rescan") },
       { label: "Freeze Current Version...", disabled: busy || !activeId, run: () => setModal("freeze") },
       null,
@@ -473,21 +489,6 @@ function App() {
         run: () => runWorkspaceAction("sync-overrides") },
       { label: "Reload Server Data (/reload)", disabled: busy || !live, run: () => reload("SERVER_DATA") },
       { label: "Reload Client Assets", disabled: busy || !live, run: () => reload("CLIENT_ASSETS") },
-    ] },
-    { label: "Git", items: [
-      { label: "Open Source Control", run: () => showSidebar("git") },
-      null,
-      ...["Fetch", "Pull", "Push"].map((label) => ({
-        label, disabled: gitUnavailable, run: () => {
-          showSidebar("git");
-          showOutput();
-          void git.run("remote", { action: label.toLowerCase() });
-        },
-      })),
-      { label: "Refresh Git Status", disabled: gitUnavailable, run: () => {
-        showSidebar("git");
-        void git.refresh();
-      } },
     ] },
   ];
 
@@ -569,7 +570,7 @@ function App() {
             active={tab.key === selected} focus={focusTab} close={closeTab} />)}
           {file && <EditorTab id={fileKey} icon="explorer" label={`${file.path.split("/").at(-1)}${fileDirty ? " •" : ""}`}
             title={file.path} active={fileActive} focus={focusTab} close={closeTab} />}
-          {documents.map((tab) => <EditorTab key={tab.key} id={tab.key} icon={tab.kind} label={tab.label}
+          {documents.map((tab) => <EditorTab key={tab.key} id={tab.key} icon={tab.kind === "prism" || tab.kind === "pakku" ? "folder" : tab.kind} label={tab.label}
             title={tab.kind === "git" ? tab.selection.path : tab.label} active={tab.key === selected} focus={focusTab} close={closeTab} />)}
         </div>
         <div className="editor-document" hidden={!!editor || fileActive}>
@@ -600,6 +601,13 @@ function App() {
           <WorkspaceFile key={JSON.stringify([file.root, file.path, file.revision])} {...file} canReload={live && !!file.reloadScope}
             onDirty={setFileDirty} />
         </div>}
+        {documents.some(({ kind }) => kind === "prism") && <PrismPanel active={editor?.kind === "prism"}
+          live={live} linkedPath={instancePath} createRequest={0} refreshRequest={workspaceRevision}
+          onWorkspaceChange={refreshWorkspace} onCommand={showOutput} />}
+        {documents.some(({ kind }) => kind === "pakku") && <PakkuPanel key={packPath}
+          active={editor?.kind === "pakku"} packPath={packPath} instancePath={instancePath}
+          workspaceRevision={workspaceRevision} openWorkspace={() => setModal("bridge")}
+          onCommand={showOutput} onPackChange={() => setRevision((value) => value + 1)} />}
         {editor?.kind === "git" && <GitDiff key={editor.key} selection={editor.selection} status={git.status} />}
         {editor?.kind === "mods" && <div className="pack-document">
           {mod ? <ModCard key={editor.key} entry={mod} onSave={mods.onSave} /> : <p className="pane-message"
@@ -613,7 +621,7 @@ function App() {
             onSelect={(id, kind, entryId, registry) => void switchSnapshot(id, makeTab(kind, entryId, registry))} />
         </div>}
       </main>
-      {inspectorOpen && <aside className="right-sidebar" aria-label="References and metadata">
+      {inspectorOpen && editor?.kind !== "prism" && editor?.kind !== "pakku" && <aside className="right-sidebar" aria-label="References and metadata">
         <div className="sidebar-heading">References &amp; Metadata</div>
         <div className="sidebar-scroll">
           {detail && entry && entry.kind !== "blocks" && !editor && !fileActive
@@ -661,7 +669,8 @@ function App() {
       activeId={activeId} revision={revision} catalog={catalog} select={select} />}
     {modal === "freeze" && <ActionDialog close={() => setModal(undefined)} submit={submitModal} />}
     {modal === "bridge" && <WorkspaceDialog close={() => setModal(undefined)}
-      onCommand={() => { setPanel("output"); setPanelOpen(true); }}
+      openPrism={() => { setModal(undefined); openPrism(); }}
+      openPakku={() => { setModal(undefined); openPakku(); }}
       onSave={refreshWorkspace}
       onConnect={(next) => {
         setStatus(next);
@@ -672,7 +681,7 @@ function App() {
 }
 
 function EditorTab({ id, icon, label, title, active, focus, close }: {
-  id: string; icon: ExplorerKind | SidebarView; label: string; title: string; active: boolean;
+  id: string; icon: ExplorerKind | SidebarView | "folder"; label: string; title: string; active: boolean;
   focus: (id: string) => void; close: (id: string) => void;
 }) {
   const tab = useRef<HTMLDivElement>(null);
