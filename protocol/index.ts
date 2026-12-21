@@ -423,6 +423,24 @@ export interface PlatformUpdatesResponse {
   entries: Record<string, ModUpdateEntry>;
 }
 
+export interface PlatformProjectDetails {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  iconUrl?: string;
+  downloads: number;
+  followers: number;
+  categories: string[];
+  license?: string;
+  clientSide?: string;
+  serverSide?: string;
+  sourceUrl?: string;
+  issuesUrl?: string;
+  wikiUrl?: string;
+  projectUrl: string;
+}
+
 export interface PlatformSearchHit {
   platform: "modrinth";
   id: string;

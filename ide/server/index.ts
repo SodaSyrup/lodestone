@@ -10,7 +10,7 @@ import { isRegistryKind, isSampleSnapshot, RegistryStore } from "./store";
 import { dataDir, object, readJson, string, writeJson } from "./local-json";
 import { createPrismInstance, installBridgeToInstance, listPrismInstances, PrismNotFound, updatePrismInstance, validGroup } from "./prism";
 import { pakkuSummary, preparePakkuVersion, syncOverrides, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
-import { cachedPlatformUpdates, checkPlatformUpdates, searchModrinth } from "./platforms";
+import { cachedPlatformUpdates, checkPlatformUpdates, getModrinthIcons, getModrinthProject, searchModrinth } from "./platforms";
 import { loadNotes, saveNote } from "./pack-meta";
 import { modAudit } from "./audit";
 import { progression } from "./progression";
@@ -558,6 +558,29 @@ const server = Bun.serve({
       if (url.pathname === "/api/workspace") return Response.json(workspace);
       if (url.pathname === "/api/prism/instances") return Response.json(await listPrismInstances(workspace.prismRoot));
       if (url.pathname === "/api/platforms/updates") return Response.json(cachedPlatformUpdates(workspace.packPath));
+      const projectRoute = /^\/api\/platforms\/project\/([^/]+)$/.exec(url.pathname);
+      if (projectRoute) {
+        const project = await getModrinthProject(decodeURIComponent(projectRoute[1]));
+        return project ? Response.json(project) : failure("Modrinth project not found.", 404);
+      }
+      if (url.pathname === "/api/platforms/icons") {
+        const requested = url.searchParams.get("ids");
+        let ids: string[];
+        if (requested === null) {
+          ids = pakkuSummary(workspace.packPath ?? workspace.instancePath).projects.flatMap((project) => {
+            const id = project.modrinthId ?? project.modrinthSlug;
+            return id ? [id] : [];
+          });
+        } else {
+          const values: unknown = JSON.parse(requested);
+          if (!Array.isArray(values) || values.length > 500 ||
+            !values.every((id) => typeof id === "string" && /^[\w.-]{1,128}$/.test(id))) {
+            return failure("Provide up to 500 Modrinth project IDs or slugs.");
+          }
+          ids = values;
+        }
+        return Response.json(await getModrinthIcons(ids));
+      }
       if (url.pathname === "/api/platforms/search") {
         const query = url.searchParams.get("q") ?? "";
         if (query.length > 200) return failure("Use a search term of 200 characters or fewer.");

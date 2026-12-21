@@ -108,7 +108,7 @@ function App() {
   const block = entry?.kind === "blocks" ? snapshot?.blocks?.find(({ id }) => id === entry.id) : undefined;
   const editor = documents.find(({ key }) => key === documentKey);
   const selected = editor?.key ?? (fileActive ? fileKey : entry?.key);
-  const mods = useModAudit(revision, workspaceRevision, sidebarView === "mods" || editor?.kind === "mods");
+  const mods = useModAudit(revision, workspaceRevision, activeId, sidebarView === "mods" || editor?.kind === "mods");
   const mod = editor?.kind === "mods" ? mods.entries?.find(({ mod }) => mod.id === editor.id) : undefined;
   const detailKey = JSON.stringify([activeId, entry?.key, revision]);
   const detail = detailData?.key === detailKey ? detailData.detail : undefined;
@@ -286,6 +286,10 @@ function App() {
     setDocumentKey(tab.key);
     setFileActive(false);
     if (window.innerWidth <= 620) setSidebarOpen(false);
+  }
+
+  function openMod(id: string, label: string) {
+    openDocument({ key: JSON.stringify(["mods", id]), kind: "mods", id, label });
   }
 
   function openPrism() {
@@ -588,7 +592,7 @@ function App() {
               label: `${selection.path.split("/").at(-1)} (${selection.staged ? "Staged" : "Diff"})` })} />
         </div>}
         {visitedViews.includes("mods") && <div className="sidebar-view" hidden={sidebarView !== "mods"}>
-          <ModsSidebar key={packPath} {...mods} pakku={pakku} open={(id, label) => openDocument({ key: JSON.stringify(["mods", id]), kind: "mods", id, label })} />
+          <ModsSidebar key={packPath} {...mods} pakku={pakku} activeId={editor?.kind === "mods" && !fileActive ? editor.id : undefined} open={openMod} />
         </div>}
         {visitedViews.includes("progression") && <div className="sidebar-view" hidden={sidebarView !== "progression"}>
           <ProgressionSidebar revision={revision} select={select}
@@ -639,8 +643,9 @@ function App() {
             onDirty={setFileDirty} />
         </div>}
         {editor?.kind === "git" && <GitDiff key={editor.key} selection={editor.selection} status={git.status} />}
-        {editor?.kind === "mods" && <div className="pack-document">
-          {mod ? <ModCard key={editor.key} entry={mod} onSave={mods.onSave} pakku={pakku} /> : <p className="pane-message"
+        {editor?.kind === "mods" && <div className="pack-document mod-document">
+          {mod ? <ModCard key={editor.key} entry={mod} entries={mods.entries ?? []} icons={mods.icons}
+            onSave={mods.onSave} pakku={pakku} open={openMod} /> : <p className="pane-message"
             role={mods.error ? "alert" : "status"}>{mods.error ?? (mods.entries ? "Mod not found in this snapshot." : "Loading mod…")}</p>}
         </div>}
         {editor?.kind === "world" && <WorldData key={editor.key} selection={editor.selection} snapshot={snapshot}

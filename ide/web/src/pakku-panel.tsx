@@ -308,6 +308,16 @@ export function PlatformLink({ platform, url }: { platform: ModUpdateEntry["plat
   </a>;
 }
 
+export function ModIcon({ name, url, size }: { name: string; url?: string; size: number }) {
+  const [failedUrl, setFailedUrl] = useState<string>();
+  return <span className="mod-icon" style={{ width: size, height: size }} aria-hidden="true">
+    {url && url !== failedUrl
+      ? <img src={url} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer"
+          onError={() => setFailedUrl(url)} />
+      : name[0]?.toUpperCase()}
+  </span>;
+}
+
 export function ModrinthSearch({ busy, add }: { busy: boolean; add: (slug: string) => void }) {
   const [input, setInput] = useState("");
   const query = input.trim();
@@ -329,32 +339,26 @@ export function ModrinthSearch({ busy, add }: { busy: boolean; add: (slug: strin
     return () => { clearTimeout(timer); controller.abort(); };
   }, [query, canSearch]);
 
-  function addProject(slug: string) {
-    add(slug);
-    setInput("");
-    setResult(undefined);
-  }
-
   return <>
-    <form className="prism-actions pakku-add" onSubmit={(event) => {
+    <form className="mod-search-form" onSubmit={(event) => {
       event.preventDefault();
-      if (!busy && valid) addProject(query);
+      if (!busy && valid) add(query);
     }}>
       <input type="search" aria-label="Search Modrinth" placeholder="Search Modrinth or enter a project URL"
         maxLength={200} value={input} disabled={busy} onChange={(event) => setInput(event.target.value)} />
-      <button disabled={busy || !valid}>Add</button>
+      <button disabled={busy || !valid}>Add by ID or URL</button>
     </form>
     {canSearch && !current && <p role="status">Searching Modrinth…</p>}
     {current?.error && <p className="pack-error" role="alert">{current.error}</p>}
     {current?.hits && (current.hits.length ? <ul className="platform-search-results" aria-label="Modrinth search results">
       {current.hits.map((hit) => <li key={hit.id}>
-        {hit.iconUrl && <img src={hit.iconUrl} alt="" width="32" height="32" loading="lazy" referrerPolicy="no-referrer" />}
+        <ModIcon name={hit.title} url={hit.iconUrl} size={44} />
         <div>
           <a href={hit.projectUrl} target="_blank" rel="noreferrer">{hit.title}</a>
-          <small>{hit.downloads.toLocaleString()} downloads</small>
+          <small>{hit.author} · {hit.downloads.toLocaleString()} downloads</small>
           <p>{hit.description}</p>
         </div>
-        <button disabled={busy} aria-label={`Add ${hit.title}`} onClick={() => addProject(hit.slug)}>Add</button>
+        <button className="primary-button" disabled={busy} aria-label={`Add ${hit.title}`} onClick={() => add(hit.slug)}>Add</button>
       </li>)}
     </ul> : <p role="status">No Modrinth projects match.</p>)}
   </>;

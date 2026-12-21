@@ -1,4 +1,4 @@
-import type { ModUpdateEntry, PlatformSearchHit, PlatformUpdatesResponse } from "@lodestone/protocol";
+import type { ModUpdateEntry, PlatformProjectDetails, PlatformSearchHit, PlatformUpdatesResponse } from "@lodestone/protocol";
 import { modrinthProjectUrl, readPakkuPack } from "./pakku";
 
 const modrinth = "https://api.modrinth.com/v2";
@@ -8,12 +8,16 @@ const cacheLifetime = 10 * 60 * 1000;
 const curseforgeLoaders: Record<string, number> = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
 
 async function platformJson<T>(url: string, platform: string, options?: RequestInit): Promise<T> {
+  const response = await platformFetch(url, options);
+  if (!response.ok) throw new Error(`${platform} returned HTTP ${response.status}.`);
+  return response.json() as Promise<T>;
+}
+
+function platformFetch(url: string, options?: RequestInit) {
   const headers = new Headers(options?.headers);
   headers.set("User-Agent", userAgent);
   headers.set("Accept", "application/json");
-  const response = await fetch(url, { ...options, headers, signal: AbortSignal.timeout(15_000), redirect: "error" });
-  if (!response.ok) throw new Error(`${platform} returned HTTP ${response.status}.`);
-  return response.json() as Promise<T>;
+  return fetch(url, { ...options, headers, signal: AbortSignal.timeout(15_000), redirect: "error" });
 }
 
 type ModrinthVersion = {
@@ -189,4 +193,86 @@ export async function searchModrinth(query: string, mcVersion?: string, loader?:
     iconUrl: hit.icon_url?.startsWith("https://") ? hit.icon_url : undefined,
     projectUrl: modrinthProjectUrl(hit.slug), categories: hit.categories,
   }));
+}
+
+type ModrinthProject = {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  icon_url?: string | null;
+  downloads: number;
+  followers: number;
+  categories: string[];
+  license?: { id: string };
+  client_side?: string;
+  server_side?: string;
+  source_url?: string | null;
+  issues_url?: string | null;
+  wiki_url?: string | null;
+  project_type: string;
+};
+
+const projectCacheLifetime = 30 * 60 * 1000;
+const projectCache = new Map<string, { expires: number; details?: PlatformProjectDetails }>();
+
+function webUrl(value?: string | null) {
+  return value && /^https?:\/\//i.test(value) ? value : undefined;
+}
+
+function cacheModrinthProject(project: ModrinthProject) {
+  const details: PlatformProjectDetails = {
+    id: project.id, slug: project.slug, title: project.title, description: project.description,
+    iconUrl: project.icon_url?.startsWith("https://") ? project.icon_url : undefined,
+    downloads: project.downloads, followers: project.followers, categories: project.categories,
+    license: project.license?.id, clientSide: project.client_side, serverSide: project.server_side,
+    sourceUrl: webUrl(project.source_url), issuesUrl: webUrl(project.issues_url), wikiUrl: webUrl(project.wiki_url),
+    projectUrl: `https://modrinth.com/${encodeURIComponent(project.project_type)}/${encodeURIComponent(project.slug)}`,
+  };
+  const entry = { expires: Date.now() + projectCacheLifetime, details };
+  projectCache.set(details.id, entry);
+  projectCache.set(details.slug, entry);
+  return entry;
+}
+
+function cachedModrinthProject(id: string) {
+  const entry = projectCache.get(id);
+  if (entry && entry.expires > Date.now()) return entry;
+  projectCache.delete(id);
+}
+
+export async function getModrinthProject(idOrSlug: string) {
+  const cached = cachedModrinthProject(idOrSlug);
+  if (cached) return cached.details;
+  const response = await platformFetch(`${modrinth}/project/${encodeURIComponent(idOrSlug)}`);
+  if (response.status === 404) {
+    projectCache.set(idOrSlug, { expires: Date.now() + projectCacheLifetime });
+    return;
+  }
+  if (!response.ok) throw new Error(`Modrinth returned HTTP ${response.status}.`);
+  const entry = cacheModrinthProject(await response.json() as ModrinthProject);
+  projectCache.set(idOrSlug, entry);
+  return entry.details;
+}
+
+export async function getModrinthIcons(ids: string[]) {
+  const keys = [...new Set(ids)];
+  const missing = keys.filter((id) => !cachedModrinthProject(id));
+  for (let offset = 0; offset < missing.length; offset += 100) {
+    const batch = missing.slice(offset, offset + 100);
+    const params = new URLSearchParams({ ids: JSON.stringify(batch) });
+    const projects = await platformJson<ModrinthProject[]>(`${modrinth}/projects?${params}`, "Modrinth");
+    for (const project of projects) cacheModrinthProject(project);
+    for (const id of batch) {
+      if (!cachedModrinthProject(id)) projectCache.set(id, { expires: Date.now() + projectCacheLifetime });
+    }
+  }
+
+  const icons = new Map<string, string>();
+  for (const key of keys) {
+    const details = cachedModrinthProject(key)?.details;
+    if (!details?.iconUrl) continue;
+    for (const alias of [key, details.id, details.slug]) icons.set(alias, details.iconUrl);
+  }
+  return Object.fromEntries(icons);
 }
