@@ -12,6 +12,8 @@ type SnapshotHeader = Omit<Snapshot, RegistryKind>;
 
 const kinds = ["items", "tags", "recipes"] as const;
 
+export const isSampleSnapshot = (id: string) => id.startsWith("sample-");
+
 export function isRegistryKind(value: string): value is RegistryKind {
   return kinds.some((kind) => kind === value);
 }
@@ -33,7 +35,7 @@ function indexedText(entry: RegistryEntry): string {
   if ("entries" in entry) return [entry.registry, ...entry.entries].join(" ");
   return [
     entry.type,
-    entry.result.item,
+    entry.result?.item,
     ...recipeInputs(entry).map((ingredient) => "item" in ingredient ? ingredient.item : ingredient.tag),
   ].join(" ");
 }
@@ -106,7 +108,7 @@ export class RegistryStore {
     return true;
   }
 
-  save(snapshot: Snapshot) {
+  save(snapshot: Snapshot, activate = false) {
     const { items, tags, recipes, ...header } = snapshot;
     const { metadata } = header;
     this.db.transaction(() => {
@@ -131,12 +133,14 @@ export class RegistryStore {
           index.run(lastInsertRowid, entry.id, indexedText(entry));
         }
       }
+      if (activate) this.activate(metadata.id);
     })();
   }
 
-  snapshots(): SnapshotMetadata[] {
+  snapshots(includeSamples = true): SnapshotMetadata[] {
     return this.db.query<{ json: string }, []>("SELECT json FROM snapshots ORDER BY captured_at DESC, id")
-      .all().map((row) => decode<Snapshot>(row).metadata);
+      .all().map((row) => decode<SnapshotHeader>(row).metadata)
+      .filter(({ id }) => includeSamples || !isSampleSnapshot(id));
   }
 
   header(id = this.activeId): SnapshotHeader | undefined {
@@ -220,7 +224,7 @@ export class RegistryStore {
       const tags = itemTags.filter((tag) => tag.entries.includes(id));
       return {
         entry, items: [], tags,
-        recipes: recipes.filter((recipe) => recipe.result.item === id ||
+        recipes: recipes.filter((recipe) => recipe.result?.item === id ||
           recipeInputs(recipe).some((ingredient) => "item" in ingredient
             ? ingredient.item === id
             : tags.some((tag) => tag.id === ingredient.tag))),
@@ -237,7 +241,7 @@ export class RegistryStore {
     }
     return {
       entry,
-      items: items.filter((item) => item.id === entry.result.item ||
+      items: items.filter((item) => item.id === entry.result?.item ||
         recipeInputs(entry).some((ingredient) => "item" in ingredient && ingredient.item === item.id)),
       tags: itemTags.filter((tag) => recipeInputs(entry).some((ingredient) =>
         "tag" in ingredient && ingredient.tag === tag.id)),

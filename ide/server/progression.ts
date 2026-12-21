@@ -37,13 +37,15 @@ export function progression(snapshot: Snapshot): ProgressionGraph {
     return result;
   }
 
-  const paths = snapshot.recipes.filter(({ result }) => items.has(result.item)).map((recipe) => {
+  const paths = snapshot.recipes.flatMap((recipe) => {
+    const output = recipe.result?.item;
+    if (!output || !items.has(output)) return [];
     const inputs = recipe.grid?.filter((slot) => slot !== null) ?? recipe.ingredients;
     const options = inputs.map((input) => "tag" in input ? tagMembers(input.tag.replace(/^#/, ""))
       : items.has(input.item) ? [input.item] : []);
-    return { recipe, options, station: workstation(recipe), depth: null as number | null };
+    return [{ recipe, output, options, station: workstation(recipe), depth: null as number | null }];
   });
-  const compound = new Set(paths.map(({ recipe }) => recipe.result.item));
+  const compound = new Set(paths.map(({ output }) => output));
   const consumers = new Map<string, (() => void)[]>();
   const depths = new Map<string, number>();
   const tiers: string[][] = [[...items].filter((id) => !compound.has(id))];
@@ -54,7 +56,7 @@ export function progression(snapshot: Snapshot): ProgressionGraph {
   for (const path of paths) {
     if (!path.options.length) {
       path.depth = 1;
-      enqueue(path.recipe.result.item, 1);
+      enqueue(path.output, 1);
     }
     let remaining = path.options.length;
     for (const options of path.options) {
@@ -64,7 +66,7 @@ export function progression(snapshot: Snapshot): ProgressionGraph {
         complete = true;
         if (--remaining === 0) {
           path.depth = depth + 1;
-          enqueue(path.recipe.result.item, path.depth);
+          enqueue(path.output, path.depth);
         }
       }
       for (const id of options) {
@@ -86,8 +88,7 @@ export function progression(snapshot: Snapshot): ProgressionGraph {
   const edges: ProgressionGraph["edges"] = [];
   const used = new Set<string>();
   for (const path of paths) {
-    const { recipe, station, options } = path;
-    const to = recipe.result.item;
+    const { recipe, station, options, output: to } = path;
     const routes = outputs.get(to) ?? [];
     routes.push(path);
     outputs.set(to, routes);

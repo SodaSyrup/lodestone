@@ -45,7 +45,7 @@ function entryName(entry: RegistryEntry) {
 }
 
 function output(recipe: RecipeEntry) {
-  return `${recipe.result.count} × \`${recipe.result.item}\``;
+  return recipe.result ? `${recipe.result.count} × \`${recipe.result.item}\`` : "variable result";
 }
 
 export function versionDiff(base: Snapshot, target: Snapshot): VersionDiff {

@@ -43,7 +43,7 @@ function readZipIndex(path: string, size: number) {
         const method = directory.readUInt16LE(entry + 10);
         const name = directory.toString("utf8", entry + 46, nameEnd);
         const localOffset = directory.readUInt32LE(entry + 42);
-        if ((name.startsWith("assets/") || name === "version.json") && !name.endsWith("/") &&
+        if (!name.endsWith("/") &&
             !(directory.readUInt16LE(entry + 8) & 1) &&
             (method === 0 || method === 8) && localOffset + 30 <= offset) {
           entries.set(name, { method, offset: localOffset, packed: directory.readUInt32LE(entry + 20), size: directory.readUInt32LE(entry + 24) });
@@ -79,24 +79,51 @@ function archive(path: string) {
   }
 }
 
+function zipReader(fd: number, entries: Map<string, ZipEntry>): AssetSource {
+  return (name) => {
+    const entry = entries.get(name);
+    if (!entry || entry.packed > maxAssetSize || entry.size > maxAssetSize) return;
+    try {
+      const header = readBytes(fd, entry.offset, 30);
+      if (header.readUInt32LE(0) !== 0x04034b50) return;
+      const data = readBytes(fd, entry.offset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28), entry.packed);
+      const bytes = entry.method === 0 ? data : inflateRawSync(data, { maxOutputLength: maxAssetSize });
+      if (bytes.length === entry.size) return bytes;
+    } catch {
+      // The entry cannot be read.
+    }
+  };
+}
+
+export function readArchive(path: string, visit: (names: Iterable<string>, read: AssetSource) => void) {
+  const entries = archive(path)?.entries;
+  if (!entries) return;
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return;
+  }
+  try {
+    visit(entries.keys(), zipReader(fd, entries));
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function zipSource(path: string): AssetSource {
   const entries = archive(path)?.entries;
   return (name) => {
-    const entry = entries?.get(name);
-    if (!entry || entry.packed > maxAssetSize || entry.size > maxAssetSize) return;
+    if (!entries?.has(name)) return;
     try {
       const fd = openSync(path, "r");
       try {
-        const header = readBytes(fd, entry.offset, 30);
-        if (header.readUInt32LE(0) !== 0x04034b50) return;
-        const data = readBytes(fd, entry.offset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28), entry.packed);
-        const bytes = entry.method === 0 ? data : inflateRawSync(data, { maxOutputLength: maxAssetSize });
-        if (bytes.length === entry.size) return bytes;
+        return zipReader(fd, entries)(name);
       } finally {
         closeSync(fd);
       }
     } catch {
-      // Continue with the next asset source if the archive cannot be read.
+      // The archive cannot be opened.
     }
   };
 }

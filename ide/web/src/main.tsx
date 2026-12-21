@@ -194,7 +194,9 @@ function App() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void getJson<SnapshotMetadata[]>("/api/snapshots", controller.signal).then(setSnapshots).catch(() => {
+    void getJson<SnapshotMetadata[]>("/api/snapshots", controller.signal).then((next) => {
+      if (!controller.signal.aborted) setSnapshots(next);
+    }).catch(() => {
       if (!controller.signal.aborted) setNotice("Could not load snapshots.");
     });
     if (activeId) {
@@ -524,7 +526,11 @@ function App() {
     {modal === "freeze" && <ActionDialog close={() => setModal(undefined)} submit={submitModal} />}
     {modal === "bridge" && <WorkspaceDialog close={() => setModal(undefined)}
       onCommand={() => { setPanel("output"); setPanelOpen(true); }}
-      onSave={() => {
+      onSave={(next) => {
+        setSnapshots([]);
+        setStatus(next);
+        setStatusError("");
+        setRevision((value) => value + 1);
         setWorkspaceRevision((value) => value + 1);
         setDocuments((tabs) => tabs.filter(({ kind }) => kind !== "git"));
         if (editor?.kind === "git") setDocumentKey(undefined);

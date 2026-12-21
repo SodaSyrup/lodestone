@@ -9,11 +9,12 @@ type PrismList = { root: string | null; groups: PrismGroupSummary[] };
 export function WorkspaceDialog({ close, onConnect, onSave, onCommand }: {
   close: () => void;
   onConnect: (status: InspectorStatus) => void;
-  onSave: () => void;
+  onSave: (status: InspectorStatus) => void;
   onCommand: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [config, setConfig] = useState<WorkspaceConfig>();
+  const [hasSavedRoot, setHasSavedRoot] = useState(false);
   const [jarPath, setJarPath] = useState("");
   const [prism, setPrism] = useState<PrismList>();
   const [pakku, setPakku] = useState<PakkuSummary>();
@@ -27,7 +28,11 @@ export function WorkspaceDialog({ close, onConnect, onSave, onCommand }: {
     dialog.current?.showModal();
     const controller = new AbortController();
     const report = (error: Error) => { if (!controller.signal.aborted) setError(error.message); };
-    void getJson<WorkspaceConfig>("/api/workspace", controller.signal).then((next) => { setConfig(next); setJarPath(next.minecraftJarPath ?? ""); }).catch(report);
+    void getJson<WorkspaceConfig>("/api/workspace", controller.signal).then((next) => {
+      setConfig(next);
+      setHasSavedRoot(!!(next.packPath || next.instancePath));
+      setJarPath(next.minecraftJarPath ?? "");
+    }).catch(report);
     void getJson<PrismList>("/api/prism/instances", controller.signal).then(setPrism).catch(report);
     void getJson<PakkuSummary>("/api/pakku", controller.signal).then(setPakku).catch(report);
     return () => controller.abort();
@@ -49,7 +54,8 @@ export function WorkspaceDialog({ close, onConnect, onSave, onCommand }: {
   async function save(next: WorkspaceConfig) {
     const saved = await postJson<WorkspaceConfig>("/api/workspace", next);
     setConfig(saved);
-    onSave();
+    setHasSavedRoot(!!(saved.packPath || saved.instancePath));
+    onSave(await getJson<InspectorStatus>("/api/status"));
     return saved;
   }
 
@@ -86,6 +92,11 @@ export function WorkspaceDialog({ close, onConnect, onSave, onCommand }: {
         </div>)}
         <div className="pack-actions">
           <button onClick={() => void run(async () => { await save(config); await refresh(); setMessage("Workspace saved."); })}>Save paths</button>
+          <button disabled={!hasSavedRoot} onClick={() => void run(async () => {
+            onSave(await postJson<InspectorStatus>("/api/workspace/rescan", {}));
+            await refresh();
+            setMessage("Pack scan complete.");
+          })}>Rescan Pack</button>
           <button disabled={!config.instancePath?.trim()} onClick={() => void run(async () => {
             const saved = await save(config);
             onConnect(await postJson<InspectorStatus>("/api/bridge/connect", { instancePath: saved.instancePath }));
@@ -107,7 +118,7 @@ export function WorkspaceDialog({ close, onConnect, onSave, onCommand }: {
             const status = await postJson<AssetSetupStatus>("/api/assets/jar", { minecraftJarPath: jarPath });
             setConfig((current) => current && { ...current, minecraftJarPath: status.minecraftJarPath });
             setJarPath(status.minecraftJarPath ?? "");
-            onSave();
+            onSave(await getJson<InspectorStatus>("/api/status"));
             setMessage("Client JAR saved.");
           });
         }}>

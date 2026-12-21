@@ -54,7 +54,7 @@ export interface RecipeEntry {
   grid?: (RecipeIngredient | null)[];
   cookingTime?: number;
   experience?: number;
-  result: { item: string; count: number };
+  result: { item: string; count: number } | null;
 }
 
 export interface ConfigSpecEntry {
@@ -287,6 +287,11 @@ export interface PakkuSummary {
   detected: boolean;
   packPath: string | null;
   projectCount: number;
+  name?: string;
+  version?: string;
+  author?: string;
+  minecraftVersion?: string;
+  loader?: Loader | null;
   mods: Array<{ id: string; name?: string; side?: string; version?: string; source?: string; dependencies?: string[] }>;
 }
 

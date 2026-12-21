@@ -43,13 +43,13 @@ export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, 
   const recipe = "type" in entry ? entry : undefined;
   const item = "name" in entry ? entry : undefined;
   const tag = "entries" in entry ? entry : undefined;
-  const output = recipe && catalog.items.get(recipe.result.item);
-  const craftedBy = item ? recipes.filter((entryRecipe) => entryRecipe.result.item === item.id) : [];
+  const output = recipe?.result && catalog.items.get(recipe.result.item);
+  const craftedBy = item ? recipes.filter((entryRecipe) => entryRecipe.result?.item === item.id) : [];
   const usedIn = item ? recipes.filter((entryRecipe) => (entryRecipe.grid ?? entryRecipe.ingredients).some((ingredient) =>
     ingredient && ("item" in ingredient ? ingredient.item === item.id : tags.some((entryTag) => entryTag.id === ingredient.tag)))) : [];
   return <div className="visual-editor">
     <header className="entry-heading">
-      {item || recipe ? <Slot item={item} ingredient={recipe ? { item: recipe.result.item } : undefined}
+      {item || recipe ? <Slot item={item} ingredient={recipe?.result ? { item: recipe.result.item } : undefined}
         catalog={catalog} onSelect={recipe ? select : undefined} /> : <div className="hero-icon"><Icon name={kind} /></div>}
       <div>
         <div className="eyebrow">{registryLabels[kind]}</div>
@@ -64,7 +64,7 @@ export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, 
         {item && <><dt>Max stack size</dt><dd>{item.maxStackSize}</dd></>}
         {tag && <><dt>Registry</dt><dd><code>{tag.registry}</code></dd><dt>Members</dt><dd>{tag.entries.length}</dd></>}
         {recipe && <><dt>Recipe type</dt><dd><code>{recipe.type}</code></dd>
-          <dt>Result</dt><dd><code>{recipe.result.item}</code> × {recipe.result.count}</dd>
+          <dt>Result</dt><dd>{recipe.result ? <><code>{recipe.result.item}</code> × {recipe.result.count}</> : "No fixed result"}</dd>
           <dt>Ingredients</dt><dd>{recipe.ingredients.length}</dd></>}
       </dl>
       {item?.tooltip?.map((line, index) => <p key={index} className="item-lore">{line}</p>)}
@@ -97,7 +97,7 @@ export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, 
 
 export function Inspector({ detail: { entry, tags, recipes }, kind, catalog, select }: DetailProps) {
   const item = "name" in entry ? entry : undefined;
-  const craftedBy = item ? recipes.filter((recipe) => recipe.result.item === item.id) : [];
+  const craftedBy = item ? recipes.filter((recipe) => recipe.result?.item === item.id) : [];
   const usedIn = item ? recipes.filter((recipe) => (recipe.grid ?? recipe.ingredients).some((ingredient) =>
     ingredient && ("item" in ingredient ? ingredient.item === item.id : tags.some((tag) => tag.id === ingredient.tag)))) : recipes;
   const scope = kind === "items" ? undefined : "SERVER_DATA";

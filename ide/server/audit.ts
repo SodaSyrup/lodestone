@@ -1,6 +1,5 @@
 import type { ModAuditEntry, ModEntry, PackNoteEntry, PakkuSummary, Snapshot } from "@lodestone/protocol";
-
-const normalize = (id: string) => id.toLowerCase().replace(/[-_]/g, "");
+import { normalizeModId as normalize } from "./pakku";
 
 export function modAudit(snapshot: Snapshot, pakku: PakkuSummary, notes: PackNoteEntry[]): ModAuditEntry[] {
   const mods = new Map<string, ModEntry>();
@@ -15,18 +14,27 @@ export function modAudit(snapshot: Snapshot, pakku: PakkuSummary, notes: PackNot
     for (const namespace of namespaces) references.set(namespace, (references.get(namespace) ?? 0) + 1);
   }
   for (const item of snapshot.items) reference([item.id, item.modId && `${item.modId}:`]);
+  for (const block of snapshot.blocks ?? []) reference([block.id, block.modId && `${block.modId}:`]);
+  for (const table of snapshot.lootTables ?? []) reference([table.id, ...table.itemIds]);
+  for (const entries of Object.values(snapshot.worldgen ?? {})) {
+    for (const id of entries) reference([id]);
+  }
   for (const tag of snapshot.tags) reference([tag.id, ...tag.entries]);
   for (const recipe of snapshot.recipes) {
-    const inputs = recipe.grid?.filter((slot) => slot !== null) ?? recipe.ingredients;
-    reference([recipe.id, recipe.type, recipe.result.item, ...inputs.map((input) => "item" in input ? input.item : input.tag)]);
+    const inputs = [...recipe.ingredients, ...(recipe.grid?.filter((slot) => slot !== null) ?? [])];
+    reference([recipe.id, recipe.type, recipe.result?.item, ...inputs.map((input) => "item" in input ? input.item : input.tag)]);
   }
   for (const project of pakku.mods) {
     const id = aliases.get(normalize(project.id)) ?? project.id;
     aliases.set(normalize(project.id), id);
     const existing = mods.get(id);
-    mods.set(id, { id, name: existing?.name ?? project.name ?? id, isLibrary: existing?.isLibrary,
+    const dependencies = new Map((existing?.dependencies ?? []).map((dependency) => [dependency.id, dependency]));
+    for (const dependency of project.dependencies ?? []) {
+      dependencies.set(dependency, { ...dependencies.get(dependency), id: dependency, required: true });
+    }
+    mods.set(id, { ...existing, id, name: existing?.name ?? project.name ?? id, isLibrary: existing?.isLibrary,
       version: existing?.version ?? project.version, side: project.side ?? existing?.side, source: project.source ?? existing?.source,
-      dependencies: [...(existing?.dependencies ?? []), ...(project.dependencies ?? []).map((id) => ({ id }))] });
+      dependencies: [...dependencies.values()] });
   }
   for (const id of references.keys()) {
     if (!mods.has(id) && !aliases.has(normalize(id)) && id !== "c") mods.set(id, { id, name: id });

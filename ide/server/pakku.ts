@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import type { PakkuSummary, WorkspaceConfig } from "@lodestone/protocol";
+import type { Loader, PakkuSummary, WorkspaceConfig } from "@lodestone/protocol";
 import { object, readJson, string } from "./local-json";
 
 const platforms = ["modrinth", "curseforge"];
@@ -22,42 +22,90 @@ function readPackFile(path: string) {
   }
 }
 
-export function pakkuSummary(packPath: string | null): PakkuSummary {
-  if (!packPath) return { detected: false, packPath, projectCount: 0, mods: [] };
+type PakkuPack = PakkuSummary & {
+  name?: string;
+  version?: string;
+  author?: string;
+  minecraftVersion?: string;
+  loader: Loader | null;
+  jarProjects: Map<string, string>;
+  aliases: Map<string, string>;
+};
+
+const projectId = (value: unknown) => typeof value === "number" ? String(value) : string(value);
+export const normalizeModId = (id: string) => id.toLowerCase().replace(/[-_ ]/g, "");
+
+export function readPakkuPack(packPath: string | null): PakkuPack {
+  const jarProjects = new Map<string, string>();
+  const aliases = new Map<string, string>();
+  if (!packPath) return { detected: false, packPath, projectCount: 0, mods: [], loader: null, jarProjects, aliases };
   const manifest = join(packPath, "pakku.json");
   const lock = join(packPath, "pakku-lock.json");
-  const configProjects = list(readPackFile(manifest).projects);
-  const projects = list(readPackFile(lock).projects);
-  const catalog = new Map<string, Record<string, unknown>>();
-  for (const raw of [...configProjects, ...projects]) {
-    const project = object(raw);
-    const key = string(project.pakku_id) ?? platformValue(project.id) ?? platformValue(project.slug);
-    if (key) catalog.set(key, { ...catalog.get(key), ...project });
-  }
-  const aliases = new Map<string, string>();
-  const entries = [...catalog].flatMap(([key, project]) => {
-    if (string(project.type) && string(project.type)?.toLowerCase() !== "mod") return [];
-    const id = string(project.mod_id) ?? platformValue(project.slug) ?? key;
-    for (const alias of [key, id, platformValue(project.id), ...Object.values(object(project.id)),
-      ...Object.values(object(project.slug)), ...list(project.pakku_links)]) {
-      if (typeof alias === "string" && !aliases.has(alias)) aliases.set(alias, id);
+  const config = readPackFile(manifest);
+  const locked = readPackFile(lock);
+  const minecraftVersions = list(locked.mc_versions).flatMap((value) => string(value) ?? []);
+  const loaders = object(locked.loaders);
+  const loader = loaders.neoforge ? "neoforge" : loaders.fabric ? "fabric" : null;
+  const projects = list(locked.projects).map(object);
+  const platformIds = new Map<string, string>();
+  const lockIds = new Map<string, string>();
+  const entries = projects.flatMap((project) => {
+    const id = platformValue(project.slug) ?? string(project.pakku_id);
+    if (!id || string(project.type)?.toUpperCase() !== "MOD") return [];
+    const key = string(project.pakku_id);
+    if (key) lockIds.set(key, id);
+    for (const platform of platforms) {
+      const remoteId = projectId(object(project.id)[platform]);
+      if (remoteId) platformIds.set(`${platform}:${remoteId}`, id);
+      const slug = string(object(project.slug)[platform]);
+      if (slug) aliases.set(normalizeModId(slug), id);
     }
-    return [{ id, project }];
-  });
-  const mods = entries.map(({ id, project }) => {
     const files = list(project.files).map(object);
-    const dependencies = [...list(project.dependencies), ...list(project.required_dependencies),
-      ...files.flatMap((file) => list(file.required_dependencies))].flatMap((dependency) => {
-      const key = string(dependency) ?? platformValue(object(dependency).id);
-      return key ? [aliases.get(key) ?? key] : [];
-    });
-    const sources = [...new Set(files.map((file) => string(file.type)).filter(Boolean))];
-    return { id, name: platformValue(project.name), side: string(project.side)?.toLowerCase(),
-      source: string(project.source) ?? (sources.join(", ") || undefined),
-      version: string(project.version) ?? files.map((file) => string(file.version)).find(Boolean),
-      dependencies: [...new Set(dependencies)].filter((dependency) => dependency !== id) };
+    for (const file of files) {
+      const name = string(file.file_name);
+      if (name) jarProjects.set(name.toLowerCase(), id);
+    }
+    return [{ id, project, files }];
   });
-  return { detected: existsSync(manifest) || existsSync(lock), packPath, projectCount: catalog.size, mods };
+  const mods = entries.map(({ id, project, files }) => {
+    const dependencies = files.flatMap((file) => list(file.required_dependencies).flatMap((raw) => {
+      const dependency = object(raw);
+      const platform = string(dependency.type) ?? string(file.type);
+      const key = projectId(raw) ?? projectId(dependency.id) ?? projectId(object(dependency.id)[platform ?? ""]);
+      const resolved = key && (platformIds.get(`${platform}:${key}`) ?? lockIds.get(key));
+      return resolved && resolved !== id ? [resolved] : [];
+    }));
+    for (const link of list(project.pakku_links)) {
+      const key = string(link);
+      const dependency = key && lockIds.get(key);
+      if (dependency && dependency !== id) dependencies.push(dependency);
+    }
+    const sources = [...new Set(files.flatMap((file) => string(file.type) ?? []))];
+    const first = files[0];
+    const fileName = string(first?.file_name);
+    const version = fileName && versionFromFileName(fileName, [...minecraftVersions, ...list(first?.mc_versions)]);
+    return { id, name: platformValue(project.name), side: string(project.side)?.toLowerCase(),
+      source: sources.join(", ") || undefined, version: version || projectId(first?.id),
+      dependencies: [...new Set(dependencies)] };
+  });
+  return { detected: existsSync(manifest) || existsSync(lock), packPath, projectCount: projects.length, mods,
+    name: string(config.name), version: string(config.version), author: string(config.author),
+    minecraftVersion: minecraftVersions[0], loader, jarProjects, aliases };
+}
+
+export function versionFromFileName(file: string, minecraftVersions: unknown[]) {
+  const parts = file.replace(/\.(jar|zip)$/i, "").split(/[-_+ ]+/);
+  const versions = parts.map((part, index) => ({ value: part.replace(/^v/i, ""), index }))
+    .filter(({ value }) => /^\d+(?:\.\d+)*[a-z\d.]*$/i.test(value));
+  const version = versions.find(({ value }) => !minecraftVersions.includes(value)) ?? versions[0];
+  if (!version) return;
+  const suffix = parts[version.index + 1]?.match(/^(?:alpha|beta|rc|snapshot)[.\d]*$/i);
+  return suffix ? `${version.value}-${suffix[0]}` : version.value;
+}
+
+export function pakkuSummary(packPath: string | null): PakkuSummary {
+  const { jarProjects: _files, aliases: _aliases, ...summary } = readPakkuPack(packPath);
+  return summary;
 }
 
 function contains(parent: string, child: string) {

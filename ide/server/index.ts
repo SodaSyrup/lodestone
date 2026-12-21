@@ -5,7 +5,7 @@ import { sampleChanges, sampleMods, sampleSnapshots } from "./sample";
 import { browsePath } from "./browse";
 import { BridgeClient } from "./bridge-client";
 import { versionDiff } from "./diff";
-import { isRegistryKind, RegistryStore } from "./store";
+import { isRegistryKind, isSampleSnapshot, RegistryStore } from "./store";
 
 import { dataDir, object, readJson, string, writeJson } from "./local-json";
 import { createPrismInstance, listPrismInstances } from "./prism";
@@ -19,6 +19,7 @@ import { analyzeOverlay, reconcileOverlay } from "./overlay";
 import { gitAction, gitDiff, gitStatus } from "./git";
 import { launchPrism, runPakku } from "./cli";
 import { assetSetupStatus, resolveIcon, resolveTexture, validateMinecraftJar } from "./assets";
+import { scanWorkspaceSnapshot } from "./static-scan";
 
 const workspaceFile = resolve(dataDir, "workspace.json");
 const saved = object(readJson(workspaceFile));
@@ -38,6 +39,13 @@ function activeSnapshot() {
 const dbPath = Bun.env.LODESTONE_DB ?? resolve(import.meta.dir, "../../.lodestone/registry.sqlite");
 if (dbPath !== ":memory:") mkdirSync(dirname(dbPath), { recursive: true });
 const store = new RegistryStore(dbPath, sampleSnapshots);
+const sampleId = sampleSnapshots.at(-1)!.metadata.id;
+function scanWorkspace(config: WorkspaceConfig) {
+  store.save(scanWorkspaceSnapshot(config), true);
+}
+if (workspaceRoot(workspace) && isSampleSnapshot(store.activeId)) scanWorkspace(workspace);
+else if (!workspaceRoot(workspace) && store.activeId.startsWith("workspace-")) store.activate(sampleId);
+
 const dist = resolve(import.meta.dir, "../web/dist");
 let bridge: BridgeClient | undefined;
 let connecting = false;
@@ -76,7 +84,7 @@ async function reloadBridge(client: BridgeClient, scope: ReloadRequest["scope"],
 
 function status(): InspectorStatus {
   const snapshot = store.header()!.metadata;
-  const sample = snapshot.id === "sample-1" || sampleSnapshots.some(({ metadata }) => metadata.id === snapshot.id);
+  const sample = isSampleSnapshot(snapshot.id);
   return { connection: bridge?.live ? "live" : "offline", sample, snapshot, pendingChanges: workspaceRoot(workspace) ? watcher.changes : sampleChanges };
 }
 
@@ -88,10 +96,10 @@ async function connectBridge(instancePath: string) {
   if (connecting) throw new Error("A bridge connection is already in progress.");
   connecting = true;
   let next: BridgeClient | undefined;
+  const generation = workspaceGeneration;
   try {
     const client = await BridgeClient.fromPath(instancePath);
     next = client;
-    const generation = workspaceGeneration;
     const previous = store.header(client.snapshotId);
     const predictions = previous
       ? (await analyzeOverlay(workspace, { ...previous, items: store.list("items", client.snapshotId) })).summary.virtualItems
@@ -112,11 +120,11 @@ async function connectBridge(instancePath: string) {
     }, () => {
       if (bridge === client) publish();
     });
-    store.save(snapshot);
-    store.activate(snapshot.metadata.id);
+    if (generation !== workspaceGeneration) throw new Error("The workspace changed during connection.");
+    store.save(snapshot, true);
     bridge?.close();
     bridge = client;
-    if (generation === workspaceGeneration) reconciliationIssues = reconcileOverlay(predictions, snapshot);
+    reconciliationIssues = reconcileOverlay(predictions, snapshot);
     publish();
   } catch (error) {
     next?.close();
@@ -137,6 +145,12 @@ function png(bytes: Uint8Array | undefined, error: string) {
 }
 
 async function post(request: Request, path: string) {
+  if (path === "/api/workspace/rescan") {
+    if (!workspaceRoot(workspace)) return failure("Set a pack or instance folder first.");
+    scanWorkspace(workspace);
+    publish();
+    return Response.json(status());
+  }
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return failure("Expected a JSON object.");
   if (/^\/api\/git\/(init|stage|unstage|discard|commit|checkout|remote)$/.test(path)) {
@@ -149,14 +163,16 @@ async function post(request: Request, path: string) {
     const error = validateMinecraftJar(minecraftJarPath);
     if (error) return failure(error);
     const updated = { ...workspace, minecraftJarPath };
+    if (workspaceRoot(updated)) scanWorkspace(updated);
     writeJson(workspaceFile, updated);
     workspace = updated;
+    publish();
     return Response.json(assetSetupStatus(workspace));
   }
   if (path === "/api/workspace/browse") return browsePath(body);
   if (path === "/api/workspace") {
     const updated = { ...workspace };
-    for (const key of ["packPath", "instancePath", "prismRoot"] as const) {
+    for (const key of ["packPath", "instancePath", "prismRoot", "minecraftJarPath"] as const) {
       if (!Object.hasOwn(body, key)) continue;
       const value = body[key];
       if (value !== null && (typeof value !== "string" || value.includes("\0"))) {
@@ -165,11 +181,19 @@ async function post(request: Request, path: string) {
       const path = string(value);
       updated[key] = path ? resolve(path) : null;
     }
+    if (updated.minecraftJarPath && updated.minecraftJarPath !== workspace.minecraftJarPath) {
+      const error = validateMinecraftJar(updated.minecraftJarPath);
+      if (error) return failure(error);
+    }
+    if (workspaceRoot(updated)) scanWorkspace(updated);
+    else if (workspaceRoot(workspace)) store.activate(sampleId);
     writeJson(workspaceFile, updated);
     const rootChanged = workspaceRoot(workspace) !== workspaceRoot(updated);
     if (workspace.packPath !== updated.packPath || workspace.instancePath !== updated.instancePath) {
       reconciliationIssues = [];
       workspaceGeneration++;
+      bridge?.close();
+      bridge = undefined;
     }
     workspace = updated;
     if (rootChanged) watcher.start(workspaceRoot(workspace));
@@ -231,7 +255,7 @@ async function post(request: Request, path: string) {
   if (path === "/api/notes") return Response.json(saveNote(workspace.packPath, body));
   if (path === "/api/snapshots/active") {
     if (typeof body.id !== "string") return failure("Enter a snapshot ID.");
-    if (!store.activate(body.id)) return failure("Snapshot not found.", 404);
+    if ((workspaceRoot(workspace) && isSampleSnapshot(body.id)) || !store.activate(body.id)) return failure("Snapshot not found.", 404);
     publish();
     return Response.json(status());
   }
@@ -240,7 +264,7 @@ async function post(request: Request, path: string) {
     if (!versionLabel || versionLabel.length > 80 || /[\x00-\x1f]/.test(versionLabel)) {
       return failure("Enter a version label from 1 to 80 characters.");
     }
-    if (store.snapshots().some((snapshot) => snapshot.versionLabel === versionLabel)) {
+    if (store.snapshots(!workspaceRoot(workspace)).some((snapshot) => snapshot.versionLabel === versionLabel)) {
       return failure("This version label already exists.", 409);
     }
     const source = activeSnapshot();
@@ -354,14 +378,14 @@ const server = Bun.serve({
       if (url.pathname === "/api/pakku") return Response.json(pakkuSummary(workspace.packPath));
       if (url.pathname === "/api/notes") return Response.json(loadNotes(workspace.packPath));
       if (url.pathname === "/api/mods/audit") return Response.json(modAudit(
-        activeSnapshot(), pakkuSummary(workspace.packPath), loadNotes(workspace.packPath),
+        activeSnapshot(), pakkuSummary(workspace.packPath ?? workspace.instancePath), loadNotes(workspace.packPath),
       ));
       if (url.pathname === "/api/progression") return Response.json(progression(activeSnapshot()));
     } catch (error) {
       return failure(error instanceof Error ? error.message : "Could not read workspace data.");
     }
     if (url.pathname === "/api/status") return Response.json(status());
-    if (url.pathname === "/api/snapshots") return Response.json(store.snapshots());
+    if (url.pathname === "/api/snapshots") return Response.json(store.snapshots(!workspaceRoot(workspace)));
     if (url.pathname === "/api/diff") {
       const base = store.snapshot(url.searchParams.get("base") ?? "");
       const target = store.snapshot(url.searchParams.get("target") ?? "");

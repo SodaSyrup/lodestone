@@ -126,7 +126,7 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
   });
   const slots = (inputs: (RecipeIngredient | null | undefined)[], inContainer = false) => inputs.map((input, index) =>
     <Slot key={index} ingredient={input} catalog={catalog} onSelect={onSelect} inContainer={inContainer} />);
-  const result = <Slot ingredient={{ item: recipe.result.item }} count={recipe.result.count}
+  const result = <Slot ingredient={recipe.result ? { item: recipe.result.item } : undefined} count={recipe.result?.count}
     catalog={catalog} onSelect={onSelect} inContainer={!!container} output />;
   return <article className={`recipe-card ${compact ? "compact-recipe" : ""}`}>
     <div className="recipe-heading">
