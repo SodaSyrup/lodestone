@@ -1,3 +1,4 @@
+import { handbookRequirementFields, handbookRequirements, parseHandbookEntry, withHandbookRequirements } from "@lodestone/protocol";
 import { existsSync, lstatSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { HandbookConfig, HandbookEntry, HandbookEntryData, HandbookSummary, ModEntry, WorkspaceConfig } from "@lodestone/protocol";
@@ -8,7 +9,7 @@ type Kind = HandbookEntry["rootKind"];
 type Location = Pick<HandbookEntry, "relativePath" | "rootKind">;
 const configFile = "config/travellers_handbook.json";
 const namePattern = /^[a-z0-9_.-]+$/;
-const fields = ["category", "subcategory", "title", "description", "incompleteDescription", "advancement", "entry", "requirements"];
+const fields = ["category", "subcategory", "title", "description", "incompleteDescription", ...handbookRequirementFields];
 
 function roots(workspace: WorkspaceConfig) {
   const result: { root: string; rootKind: Kind; prefix: string }[] = [];
@@ -48,19 +49,6 @@ function checkConfig(config: HandbookConfig) {
   return { loadDefaultEntries: config.loadDefaultEntries, hideLockedCategories: config.hideLockedCategories };
 }
 
-function checkData(data: HandbookEntryData) {
-  const valid = (value: unknown) => typeof value === "string" && !value.includes("\0");
-  if (!valid(data?.category) || !valid(data.title) || !valid(data.description) ||
-      [data.subcategory, data.incompleteDescription, data.advancement].some(v => v !== undefined && !valid(v)) ||
-      (data.entry !== undefined && !valid(data.entry?.id))) throw new Error("Check the handbook entry fields.");
-  if (data.requirements !== undefined && (!Array.isArray(data.requirements) || data.requirements.some(r =>
-    !["advancement", "item", "structure", "entry", "mine", "craft"].includes(r?.type) ||
-    !valid(r.id) || !r.id.trim() || (r.mode !== undefined && !["goal", "lock"].includes(r.mode)) ||
-    (r.amount !== undefined && (!Number.isSafeInteger(r.amount) || r.amount < 1)) ||
-    (r.displayName !== undefined && !valid(r.displayName))))) throw new Error("Check the requirement type, ID, mode and amount.");
-  return data;
-}
-
 function folders(root: string, dir: string) {
   if (!isWorkspaceDirectory(root, dir)) return [];
   return readdirSync(join(root, dir), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort();
@@ -93,7 +81,7 @@ export function handbookSummary(workspace: WorkspaceConfig, mods?: ModEntry[]): 
             }
             if (entries.has(id)) continue;
             try {
-              const data = checkData(readJson(resolveFile(workspace, { rootKind, relativePath })) as HandbookEntryData);
+              const data = parseHandbookEntry(readJson(resolveFile(workspace, { rootKind, relativePath })) as HandbookEntryData);
               entries.set(id, { id, namespace, entryPath, relativePath, rootKind, packName, data });
             } catch {
               // One invalid file must not hide the rest of the book.
@@ -136,7 +124,8 @@ function sync(workspace: WorkspaceConfig, location: Location) {
 export function saveHandbookEntry(workspace: WorkspaceConfig, req: Partial<Location> & {
   entryPath?: string; namespace?: string; data: HandbookEntryData;
 }): HandbookEntry {
-  let data = checkData(req.data);
+  const parsed = parseHandbookEntry(req.data);
+  let data = withHandbookRequirements(parsed, handbookRequirements(parsed));
   let { relativePath, rootKind } = req;
   const create = relativePath === undefined;
   if (create) {

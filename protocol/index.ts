@@ -847,13 +847,22 @@ export interface PackContentSummary {
 export type HandbookRequirementType = "advancement" | "item" | "structure" | "entry" | "mine" | "craft";
 export type HandbookRequirementMode = "lock" | "goal";
 
-export interface HandbookRequirement {
-  type: HandbookRequirementType;
+export const handbookClasses = ["advancement", "item", "structure", "entry", "mine", "craft"] as const;
+export const handbookRequirementFields = [...handbookClasses, "Mine", "Craft", "type", "requirements"] as const;
+export const supportsAmount = (kind: HandbookRequirementType) => kind === "item" || kind === "mine" || kind === "craft";
+
+interface RequirementDetails {
   id: string;
-  amount?: number;
-  mode?: HandbookRequirementMode;
+  type?: HandbookRequirementMode;
   displayName?: string;
 }
+
+export interface HandbookRequirement extends RequirementDetails {
+  class: HandbookRequirementType;
+  amount?: number;
+}
+
+type CountedRequirement = string | (RequirementDetails & { amount?: number });
 
 export interface HandbookEntryData {
   category: string;
@@ -861,9 +870,73 @@ export interface HandbookEntryData {
   title: string;
   description: string;
   incompleteDescription?: string;
-  advancement?: string;
-  entry?: { id: string };
+  type?: HandbookRequirementMode;
+  advancement?: string | RequirementDetails;
+  entry?: string | RequirementDetails;
+  structure?: string | RequirementDetails;
+  item?: CountedRequirement;
+  mine?: CountedRequirement;
+  Mine?: CountedRequirement;
+  craft?: CountedRequirement;
+  Craft?: CountedRequirement;
   requirements?: HandbookRequirement[];
+}
+
+export function handbookRequirements(data: HandbookEntryData): HandbookRequirement[] {
+  const rows: HandbookRequirement[] = [];
+  for (const kind of handbookClasses) {
+    const alias = kind === "mine" ? data.Mine : kind === "craft" ? data.Craft : undefined;
+    const value = data[kind] === undefined ? alias : data[kind];
+    if (value === undefined) continue;
+    const details = typeof value === "string" ? { id: value } : value;
+    rows.push({ ...details, class: kind });
+  }
+  return rows.concat(data.requirements ?? []).map(row => ({
+    ...row, type: row?.type === undefined ? data.type ?? "lock" : row.type,
+  }));
+}
+
+export function parseHandbookEntry(input: Partial<HandbookEntryData>): HandbookEntryData {
+  const valid = (value: unknown) => typeof value === "string" && !value.includes("\0");
+  const mode = (value: unknown) => value === undefined || value === "goal" || value === "lock";
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Expected a handbook entry.");
+  const data = { category: "General", title: "Unknown Entry", description: "", ...input };
+  if (![data.category, data.title, data.description].every(valid) ||
+      [data.subcategory, data.incompleteDescription].some(v => v !== undefined && !valid(v)) ||
+      !mode(data.type) || (data.requirements !== undefined && !Array.isArray(data.requirements))) {
+    throw new Error("Check the handbook entry fields.");
+  }
+  if (!data.subcategory?.trim()) delete data.subcategory;
+  if (data.advancement === "") delete data.advancement;
+  for (const row of handbookRequirements(data)) {
+    if (!handbookClasses.includes(row.class) || !valid(row.id) || !row.id.trim() || !mode(row.type) ||
+        (row.displayName !== undefined && !valid(row.displayName)) ||
+        (row.amount !== undefined && (!supportsAmount(row.class) || !Number.isInteger(row.amount) ||
+          row.amount < 1 || row.amount > 2147483647))) {
+      throw new Error("Check the requirement class, ID, type and amount.");
+    }
+  }
+  return data;
+}
+
+export function withHandbookRequirements(data: HandbookEntryData, rows: HandbookRequirement[]): HandbookEntryData {
+  const result = { ...data };
+  for (const key of handbookRequirementFields) delete result[key];
+  const advancement = rows.find(row => row.class === "advancement");
+  const entry = rows.find(row => row.class === "entry");
+  if (rows.length === Number(!!advancement) + Number(!!entry) &&
+      rows.every(row => row.id && row.type !== "goal" && !row.displayName)) {
+    if (advancement) result.advancement = advancement.id;
+    if (entry) result.entry = { id: entry.id };
+  } else {
+    result.requirements = rows.map(({ class: kind, id, type, amount, displayName }) => ({
+      class: kind, id,
+      ...(type === "goal" && { type }),
+      ...(supportsAmount(kind) && amount !== undefined && amount > 1 && { amount }),
+      ...(displayName && { displayName }),
+    }));
+  }
+  return result;
 }
 
 export interface HandbookEntry {

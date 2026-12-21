@@ -1,3 +1,4 @@
+import { handbookClasses, handbookRequirements, parseHandbookEntry, supportsAmount, withHandbookRequirements } from "@lodestone/protocol";
 import { useEffect, useState } from "react";
 import type { HandbookConfig, HandbookEntry, HandbookEntryData, HandbookRequirement, HandbookSummary, Snapshot } from "@lodestone/protocol";
 import { postJson } from "./api";
@@ -8,17 +9,7 @@ const format = (data: HandbookEntryData) => JSON.stringify(data, null, 2);
 const blank = { category: "", title: "", description: "" };
 
 function parse(text: string): HandbookEntryData {
-  const data = JSON.parse(text);
-  if (!data || ["category", "title", "description"].some(key => typeof data[key] !== "string") ||
-      ["subcategory", "incompleteDescription", "advancement"].some(key => data[key] !== undefined && typeof data[key] !== "string") ||
-      (data.entry !== undefined && typeof data.entry?.id !== "string") ||
-      (data.requirements !== undefined && (!Array.isArray(data.requirements) || data.requirements.some((r: HandbookRequirement) =>
-        typeof r?.type !== "string" || typeof r.id !== "string" ||
-        (r.amount !== undefined && typeof r.amount !== "number") || (r.mode !== undefined && typeof r.mode !== "string") ||
-        (r.displayName !== undefined && typeof r.displayName !== "string"))))) {
-    throw new Error("Check the entry fields and requirements.");
-  }
-  return data;
+  return parseHandbookEntry(JSON.parse(text));
 }
 
 export function useHandbook(workspaceRevision: string, revision: number) {
@@ -140,45 +131,29 @@ export function HandbookSidebar({ book, open }: Props) {
   </div>;
 }
 
-function requirements(data: HandbookEntryData) {
-  const rows: HandbookRequirement[] = [];
-  if (data.advancement) rows.push({ type: "advancement", id: data.advancement, mode: "lock" });
-  if (data.entry) rows.push({ type: "entry", id: data.entry.id, mode: "lock" });
-  return rows.concat(data.requirements ?? []);
-}
-
-function withRequirements(data: HandbookEntryData, rows: HandbookRequirement[]) {
-  const { advancement, entry, requirements, ...rest } = data;
-  const [first] = rows;
-  if (!first) return rest;
-  if (rows.length === 1 && first.mode !== "goal" && !first.displayName && first.amount === undefined) {
-    if (first.type === "advancement" && first.id) return { ...rest, advancement: first.id };
-    if (first.type === "entry") return { ...rest, entry: { id: first.id } };
-  }
-  return { ...rest, requirements: rows };
-}
-
-const itemType = (type: string) => ["item", "mine", "craft"].includes(type);
+const requirementLabels = {
+  advancement: "Advancement", item: "Obtain", structure: "Visit", entry: "Entry", mine: "Mine", craft: "Craft",
+};
 
 function RequirementRow({ row, index, book, snapshot, change, remove }: {
   row: HandbookRequirement; index: number; book: Book; snapshot?: Snapshot;
   change: (row: HandbookRequirement) => void; remove: () => void;
 }) {
-  const { type, id } = row;
+  const { class: type, id } = row;
   const list = "handbook-ids-" + index;
   const ids = type === "entry" ? book.entries.map(e => e.id) : type === "advancement" ? book.summary?.advancements
     : type === "structure" ? snapshot?.worldgen?.structures : snapshot?.items.map(i => i.id);
   return <div className="handbook-requirement">
-    <select aria-label="Type" value={type} onChange={e => change({ type: e.target.value as HandbookRequirement["type"], mode: row.mode, id: "" })}>
-      {["advancement", "item", "structure", "entry", "mine", "craft"].map(t => <option key={t}>{t}</option>)}
+    <select aria-label="Type" value={type} onChange={e => change({ class: e.target.value as HandbookRequirement["class"], type: row.type, id: "" })}>
+      {handbookClasses.map(t => <option key={t}>{t}</option>)}
     </select>
-    <select aria-label="Mode" value={row.mode ?? "lock"} onChange={e => change({ ...row, mode: e.target.value as HandbookRequirement["mode"] })}>
+    <select aria-label="Mode" value={row.type ?? "lock"} onChange={e => change({ ...row, type: e.target.value as HandbookRequirement["type"] })}>
       <option>lock</option><option>goal</option>
     </select>
     <input aria-label="Requirement ID" list={list} placeholder="namespace:path" value={id} onChange={e => change({ ...row, id: e.target.value })} />
     <datalist id={list}>{ids?.filter(value => value.includes(id)).slice(0, 100).map(value => <option key={value} value={value} />)}</datalist>
-    {itemType(type) && <input aria-label="Amount" type="number" min="1" value={row.amount ?? ""} placeholder="1"
-      onChange={e => change({ ...row, amount: e.target.value ? Number(e.target.value) : undefined })} />}
+    {supportsAmount(type) && <input aria-label="Amount" type="number" min="1" max="2147483647" step="1" value={row.amount ?? ""} placeholder="1"
+      onChange={e => e.target.validity.valid && change({ ...row, amount: e.target.value ? Number(e.target.value) : undefined })} />}
     <input aria-label="Display name" placeholder="Display name" value={row.displayName ?? ""}
       onChange={e => change({ ...row, displayName: e.target.value || undefined })} />
     <button aria-label="Remove requirement" onClick={remove}>×</button>
@@ -196,24 +171,19 @@ export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { 
   </div>;
   const data: HandbookEntryData = json ? draft.entry?.data ?? blank : JSON.parse(draft.text);
   const update = (patch: Partial<HandbookEntryData>) => book.setDraft({ ...draft, text: format({ ...data, ...patch }) });
-  const rows = requirements(data);
-  const setRows = (next: HandbookRequirement[]) => book.setDraft({ ...draft, text: format(withRequirements(data, next)) });
+  const rows = handbookRequirements(data);
+  const setRows = (next: HandbookRequirement[]) => book.setDraft({ ...draft, text: format(withHandbookRequirements(data, next)) });
   const categories = groups(entries, "category");
-  const list = entries.filter(e => e.data.category === data.category);
   const position = entries.findIndex(e => e.id === draft.entry?.id);
   const subcategory = <input aria-label="Subcategory" placeholder="Subcategory" value={data.subcategory ?? ""}
     onChange={e => update({ subcategory: e.target.value || undefined })} />;
   return <div className="handbook-editor">
     <div className="handbook-body" inert={busy}>
       <div className="handbook-actions">
-        {categories.map(([name, group]) => <button disabled={busy} key={name} className="handbook-pill" aria-pressed={name === data.category}
-          onClick={() => open(group[0])}>{name}</button>)}
-      </div>
-      <div className="handbook-actions">
         <button disabled={busy || json} aria-pressed={incomplete} onClick={() => setIncomplete(!incomplete)}>
           {incomplete ? "Incomplete" : "Complete"} Preview</button>
         <button disabled={busy} aria-pressed={!json} onClick={() => {
-          try { parse(draft.text); book.setJson(false); book.setError(""); }
+          try { book.setDraft({ ...draft, text: format(parse(draft.text)) }); book.setJson(false); book.setError(""); }
           catch (e) { book.setError((e as Error).message); }
         }}>Visual</button>
         <button disabled={busy} aria-pressed={json} onClick={() => book.setJson(true)}>JSON</button>
@@ -233,28 +203,45 @@ export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { 
             <img className="handbook-texture-overlay" alt="" src="/api/texture?path=travellers_handbook:gui/journal_overlay"
               onError={e => { e.currentTarget.hidden = true; }} />
             <section className="handbook-page-left">
-              <h3>{data.category || "Contents"}</h3>
+              <h3>Journal Entries</h3>
               <div className="handbook-index">
-                {groups(list, "subcategory").map(([sub, group]) => <div key={sub}>
-                  {sub && <strong>{sub}</strong>}
-                  {group.map(e => <button key={e.id} aria-current={e.id === draft.id} onClick={() => open(e)}>{e.data.title}</button>)}
-                </div>)}
+                {categories.map(([category, list]) => <details key={category} open={category === data.category}>
+                  <summary>{category || "Uncategorized"}</summary>
+                  {groups(list, "subcategory").sort(([a], [b]) => Number(!!a) - Number(!!b)).map(([sub, group]) =>
+                    <div key={sub}>
+                      {sub && <strong>{sub}</strong>}
+                      {group.map(e => {
+                        const selected = e.id === draft.id;
+                        const goal = (selected ? rows : handbookRequirements(e.data)).some(row => row.type === "goal");
+                        return <button key={e.id} aria-current={selected} onClick={() => open(e)}>
+                          <span>{selected && <span className="handbook-marker">▸</span>}
+                            {selected ? data.title : e.data.title}
+                            {goal && <span className={incomplete ? undefined : "handbook-complete"}>{incomplete ? " ○" : " ✓"}</span>}
+                          </span>
+                        </button>;
+                      })}
+                    </div>)}
+                </details>)}
               </div>
               <button disabled={position <= 0} onClick={() => open(entries[position - 1])}>← Prev</button>
             </section>
             <section className="handbook-page-right">
-              <input className="handbook-title" aria-label="Title" placeholder="Entry title" value={data.title} onChange={e => update({ title: e.target.value })} />
-              {subcategory}
-              <textarea aria-label="Description" placeholder={incomplete ? "Incomplete description" : "Description"}
-                value={incomplete ? data.incompleteDescription ?? "" : data.description}
+              <textarea rows={1} className="handbook-title" aria-label="Title" placeholder="Entry title" value={data.title} onChange={e => update({ title: e.target.value })} />
+              <em>{data.category}{data.subcategory && " / " + data.subcategory}</em>
+              <textarea rows={1} aria-label="Description" placeholder={incomplete ? "Incomplete description" : "Description"}
+                value={incomplete ? data.incompleteDescription || data.description : data.description}
                 onChange={e => update(incomplete ? { incompleteDescription: e.target.value || undefined } : { description: e.target.value })} />
               <div className="handbook-book-reqs">{rows.map((row, i) => {
-                const target = row.type === "entry" && entries.find(e => e.id === row.id);
-                const label = row.displayName || (target && target.data.title) || row.id;
+                const target = row.class === "entry" && entries.find(e => e.id === row.id);
+                const counted = supportsAmount(row.class);
+                const item = counted && snapshot?.items.find(item => item.id === row.id);
+                const label = row.displayName || (target && target.data.title) || (item && item.name) || row.id;
+                const amount = row.amount ?? 1;
                 return <div key={i} title={row.id}>
-                  {itemType(row.type) && <Slot catalog={catalog} ingredient={{ item: row.id }} decorative />}
-                  <span><b>{row.mode === "goal" ? "Goal" : "Lock"}</b> {row.type} {itemType(row.type) && `×${row.amount ?? 1} `}
-                    {target ? <button disabled={busy} onClick={() => open(target)}>{label}</button> : label}
+                  {counted && <Slot catalog={catalog} ingredient={{ item: row.id }} decorative />}
+                  <span>{requirementLabels[row.class]}: {target
+                    ? <button disabled={busy} onClick={() => open(target)}>{label}</button> : label}
+                    {counted && ` (${incomplete ? 0 : amount}/${amount})`}
                   </span>
                 </div>;
               })}</div>
@@ -276,7 +263,7 @@ export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { 
         <h3>Requirements &amp; Prerequisites</h3>
         {rows.map((row, i) => <RequirementRow key={i} row={row} index={i} book={book} snapshot={snapshot}
           change={next => setRows(rows.map((r, j) => i === j ? next : r))} remove={() => setRows(rows.filter((_, j) => i !== j))} />)}
-        <button disabled={busy} onClick={() => setRows([...rows, { type: "advancement", mode: "lock", id: "" }])}>+ Add Requirement</button>
+        <button disabled={busy} onClick={() => setRows([...rows, { class: "advancement", type: "lock", id: "" }])}>+ Add Requirement</button>
       </>}
     </div>
   </div>;
