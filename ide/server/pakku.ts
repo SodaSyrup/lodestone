@@ -193,6 +193,16 @@ function readManifest(packPath: string | null) {
   return { path, config: object(config) };
 }
 
+export function preparePakkuVersion(packPath: string | null, version: string) {
+  if (!packPath || !lstatSync(join(packPath, "pakku.json"), { throwIfNoEntry: false })) return;
+  const { path, config } = readManifest(packPath);
+  return () => {
+    if (config.version === version) return false;
+    writeJson(path, { ...config, version });
+    return true;
+  };
+}
+
 export function updatePakkuMetadata(packPath: string | null, body: Record<string, unknown>) {
   const { path, config } = readManifest(packPath);
   const original = { ...config };

@@ -222,6 +222,22 @@ export interface InspectorStatus {
   pendingChanges: PendingChange[];
 }
 
+export interface CreateVersionRequest {
+  version: string;
+  createGitBranch?: boolean;
+  updatePakkuVersion?: boolean;
+  freezeCurrent?: boolean;
+}
+
+export interface CreateVersionResult {
+  version: string;
+  branchCreated: boolean;
+  branch?: string;
+  pakkuUpdated: boolean;
+  frozenBaselineId?: string;
+  status: InspectorStatus;
+}
+
 export interface RegistryDetail {
   entry: RegistryEntry;
   items: ItemEntry[];

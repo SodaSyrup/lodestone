@@ -108,12 +108,26 @@ export class RegistryStore {
     return true;
   }
 
-  updateActiveMetadata(metadata: Partial<Pick<SnapshotMetadata, "versionLabel" | "minecraftVersion" | "loader">>) {
+  updateActiveMetadata(metadata: Partial<Pick<SnapshotMetadata, "versionLabel" | "minecraftVersion" | "loader" | "parentSnapshotId">>) {
     const header = this.header();
     if (!header || header.metadata.frozen) return;
     Object.assign(header.metadata, metadata);
-    this.db.query("UPDATE snapshots SET version_label = ?, loader = ?, json = ? WHERE id = ?")
-      .run(header.metadata.versionLabel ?? null, header.metadata.loader, JSON.stringify(header), header.metadata.id);
+    this.db.query("UPDATE snapshots SET version_label = ?, loader = ?, parent_snapshot_id = ?, json = ? WHERE id = ?")
+      .run(header.metadata.versionLabel ?? null, header.metadata.loader, header.metadata.parentSnapshotId ?? null, JSON.stringify(header), header.metadata.id);
+  }
+
+  startVersion(source: Snapshot, versionLabel: string, baseline?: Snapshot) {
+    const { metadata } = source;
+    const parentSnapshotId = baseline?.metadata.id ?? (metadata.frozen ? metadata.id : metadata.parentSnapshotId);
+    this.db.transaction(() => {
+      if (baseline) this.save(baseline);
+      if (metadata.frozen) {
+        this.save({ ...source, metadata: { ...metadata, id: crypto.randomUUID(),
+          versionLabel, frozen: false, parentSnapshotId, capturedAt: new Date().toISOString() } }, true);
+      } else {
+        this.updateActiveMetadata({ versionLabel, parentSnapshotId });
+      }
+    })();
   }
 
   save(snapshot: Snapshot, activate = false) {

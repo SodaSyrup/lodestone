@@ -163,6 +163,38 @@ async function requireRepository(workspace: WorkspaceConfig) {
   return root;
 }
 
+export async function validateBranchName(branch: unknown): Promise<string> {
+  if (typeof branch !== "string" || !/^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/.test(branch) ||
+      !(await git(import.meta.dir, ["check-ref-format", "--branch", branch])).ok) {
+    throw new Error("Enter a valid branch name.");
+  }
+  return branch;
+}
+
+async function branchExists(root: string, branch: string) {
+  return (await git(root, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])).ok;
+}
+
+export class GitBranchExists extends Error {}
+
+export async function checkoutGitBranch(workspace: WorkspaceConfig, body: { branch?: unknown; create?: unknown }) {
+  const branch = await validateBranchName(body.branch);
+  const root = await requireRepository(workspace);
+  if (body.create === true) {
+    const conflict = () => new GitBranchExists(`Git branch "${branch}" already exists.`);
+    if (await branchExists(root, branch)) throw conflict();
+    try {
+      await run(root, ["checkout", "-b", branch, "--"]);
+    } catch (error) {
+      if (await branchExists(root, branch)) throw conflict();
+      throw error;
+    }
+  } else {
+    if (!(await branchExists(root, branch))) throw new Error("Select an existing local branch.");
+    await run(root, ["checkout", branch, "--"]);
+  }
+}
+
 export async function gitDiff(workspace: WorkspaceConfig, query: URLSearchParams): Promise<GitDiffResult> {
   const path = filePath(query.get("path"));
   const value = query.get("staged");
@@ -180,10 +212,14 @@ export async function gitDiff(workspace: WorkspaceConfig, query: URLSearchParams
 
 let pendingOperation: Promise<unknown> = Promise.resolve();
 
-export function gitAction(workspace: WorkspaceConfig, action: string, body: Record<string, unknown>, output: Output) {
-  const operation = pendingOperation.then(() => mutate(workspace, action, body, output));
+export function queueGitOperation<T>(run: () => Promise<T>) {
+  const operation = pendingOperation.then(run);
   pendingOperation = operation.catch(() => undefined);
   return operation;
+}
+
+export function gitAction(workspace: WorkspaceConfig, action: string, body: Record<string, unknown>, output: Output) {
+  return queueGitOperation(() => mutate(workspace, action, body, output));
 }
 
 async function mutate(workspace: WorkspaceConfig, action: string, body: Record<string, unknown>, output: Output) {
@@ -219,20 +255,9 @@ async function mutate(workspace: WorkspaceConfig, action: string, body: Record<s
       await run(root, ["commit", "-m", message], output);
       break;
     }
-    case "checkout": {
-      const { branch, create } = body;
-      if (typeof branch !== "string" || !/^[a-zA-Z0-9_][a-zA-Z0-9_.\/-]*$/.test(branch) ||
-          !(await git(root, ["check-ref-format", "--branch", branch])).ok) {
-        throw new Error("Enter a valid branch name.");
-      }
-      if (create === true) await run(root, ["checkout", "-b", branch, "--"]);
-      else {
-        const exists = await git(root, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);
-        if (!exists.ok) throw new Error("Select an existing local branch.");
-        await run(root, ["checkout", branch, "--"]);
-      }
+    case "checkout":
+      await checkoutGitBranch(workspace, body);
       break;
-    }
     case "remote": {
       const { action } = body;
       if (action !== "fetch" && action !== "pull" && action !== "push") throw new Error("Invalid Git remote action.");

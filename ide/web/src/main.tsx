@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   PROTOCOL_VERSION, RELOAD_SCOPES, type InspectorEvent, type InspectorStatus, type Snapshot,
-  type SnapshotMetadata, type RegistryDetail, type ReloadScope, type WorkspaceConfig,
+  type CreateVersionRequest, type CreateVersionResult, type SnapshotMetadata, type RegistryDetail, type ReloadScope, type WorkspaceConfig,
 } from "@lodestone/protocol";
 import { Compare, CompareSidebar, getJson, snapshotLabel, type Comparison } from "./compare";
 import { Inspector, JsonPane, Scope, VisualEditor, editorModes, type EditorMode } from "./editor";
@@ -21,6 +21,7 @@ import { Overlay } from "./overlay";
 import { BlockstateEditor } from "./blockstate-editor";
 import { GitDiff, GitPanel, useGit, type GitSelection } from "./git-panel";
 import { WorldData, WorldSidebar, type WorldSelection } from "./world-data";
+import { VersionDialog } from "./version-dialog";
 import "./style.css";
 import "./registry-views.css";
 import "./pack.css";
@@ -94,7 +95,7 @@ function App() {
   const [panelOpen, setPanelOpen] = useState(true);
   const [fileFocusRequest, setFileFocusRequest] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
-  const [modal, setModal] = useState<"bridge" | "freeze" | "quick" | "prism" | "pakku">();
+  const [modal, setModal] = useState<"bridge" | "version" | "quick" | "prism" | "pakku">();
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<{ time: string; message: string; error: boolean }[]>([]);
@@ -354,11 +355,19 @@ function App() {
     }
   }
 
-  async function submitModal(value: string) {
+  async function freezeSnapshot(value: string) {
     await postJson("/api/snapshots", { versionLabel: value });
     setNotice("Saved " + value.trim() + ".");
     log("Saved snapshot " + value.trim() + ".");
     setRevision((current) => current + 1);
+    setModal(undefined);
+  }
+
+  async function createVersion(request: CreateVersionRequest) {
+    const result = await postJson<CreateVersionResult>("/api/versions/create", request);
+    refreshWorkspace(result.status);
+    setNotice(`Created version ${result.version}.`);
+    log(`Created version ${result.version}.`);
     setModal(undefined);
   }
 
@@ -481,7 +490,7 @@ function App() {
       { label: "Git Source Control", run: () => showSidebar("git") },
       null,
       { label: "Rescan Pack & JARs", disabled: busy || !(packPath || instancePath), run: () => runWorkspaceAction("rescan") },
-      { label: "Freeze Current Version...", disabled: busy || !activeId, run: () => setModal("freeze") },
+      { label: "New Version...", disabled: busy || !activeId, run: () => setModal("version") },
       null,
       { label: "Sync Pakku Overrides", disabled: busy || !packPath || !instancePath || packPath === instancePath,
         run: () => runWorkspaceAction("sync-overrides") },
@@ -503,7 +512,7 @@ function App() {
           {!status && <option value="">Snapshots</option>}
           {snapshots.map((item) => <option key={item.id} value={item.id}>{snapshotLabel(item)}{item.frozen ? " (frozen)" : ""}</option>)}
         </select>
-        <button disabled={!activeId || busy} onClick={() => setModal("freeze")} title="Freeze snapshot">Freeze</button>
+        <button disabled={!activeId || busy} onClick={() => setModal("version")} title="Create a new version">New Version</button>
         <RunToolbar showOutput={showOutput} log={log} />
         <span className="title-connection" title={connection} role="img" aria-label={connection}><span className={`status-dot ${live ? "live" : ""}`} /></span>
         <button className="icon-button" aria-label="Toggle Inspector" aria-pressed={inspectorOpen}
@@ -537,7 +546,7 @@ function App() {
             visible={sidebarOpen && sidebarView === "search"} />
         </div>}
         {visitedViews.includes("compare") && <div className="sidebar-view" hidden={sidebarView !== "compare"}>
-          <CompareSidebar snapshots={snapshots} activeId={activeId} revision={revision} open={(comparison) => {
+          <CompareSidebar key={status?.snapshot.parentSnapshotId} snapshots={snapshots} activeId={activeId} revision={revision} open={(comparison) => {
             const name = (id: string) => snapshots.find((snapshot) => snapshot.id === id)?.versionLabel ?? id;
             const label = comparison.view === "diff" ? "Compare" : "Changelog";
             openDocument({ key: JSON.stringify(["compare", comparison]), kind: "compare", comparison,
@@ -665,7 +674,9 @@ function App() {
       onClick={() => setNotice("")}><Icon name="close" /></button></div>}
     {modal === "quick" && <QuickOpen close={() => setModal(undefined)} commands={commands}
       activeId={activeId} revision={revision} catalog={catalog} select={select} />}
-    {modal === "freeze" && <ActionDialog close={() => setModal(undefined)} submit={submitModal} />}
+    {modal === "version" && <VersionDialog current={version} isRepo={git.status?.isRepo === true}
+      hasManifest={pakku.summary?.hasManifest === true} close={() => setModal(undefined)}
+      create={createVersion} freeze={freezeSnapshot} />}
     {modal === "prism" && <PrismDialog close={() => setModal(undefined)} live={live} linkedPath={instancePath}
       refreshRequest={workspaceRevision} onWorkspaceChange={refreshWorkspace} onCommand={showOutput} />}
     {modal === "pakku" && <PakkuDialog key={packPath} close={() => setModal(undefined)}
@@ -746,39 +757,6 @@ function BridgeOutput({ output, empty }: {
     {output.map(({ time, message, error }, index) => <div className={error ? "error-log" : ""} key={index}><time>{time}</time> {message}</div>)}
     {!output.length && <p>{empty}</p>}
   </div>;
-}
-
-function ActionDialog({ close, submit }: {
-  close: () => void; submit: (value: string) => Promise<void>;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-  useEffect(() => { dialog.current?.showModal(); }, []);
-  return <dialog ref={dialog} onClose={close} aria-labelledby="action-title">
-    <form onSubmit={async (event) => {
-      event.preventDefault();
-      const value = new FormData(event.currentTarget).get("value") as string;
-      setSaving(true);
-      setError("");
-      try {
-        await submit(value);
-      } catch (error) {
-        setError((error as Error).message);
-        setSaving(false);
-      }
-    }}>
-      <h2 id="action-title">Freeze Version</h2>
-      <label>Version label
-        <input required name="value" maxLength={80} placeholder="0.14.0" />
-      </label>
-      {error && <p role="alert">{error}</p>}
-      <div className="dialog-actions">
-        <button type="button" onClick={close}>Cancel</button>
-        <button className="primary-button" disabled={saving}>Freeze</button>
-      </div>
-    </form>
-  </dialog>;
 }
 
 createRoot(document.getElementById("root")!).render(<SetupGate><App /></SetupGate>);

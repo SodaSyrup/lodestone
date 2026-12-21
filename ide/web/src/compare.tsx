@@ -20,10 +20,14 @@ export function CompareSidebar({ snapshots, activeId, revision, open }: {
 }) {
   const [base, setBase] = useState("");
   const [target, setTarget] = useState("");
+  const parentId = snapshots.find(({ id }) => id === activeId)?.parentSnapshotId;
+  const parent = snapshots.find(({ id }) => id === parentId);
   const baseId = snapshots.find(({ id }) => id === base)?.id
+    ?? parent?.id
     ?? snapshots.find(({ versionLabel }) => versionLabel === "0.13.0")?.id
     ?? snapshots.find(({ frozen }) => frozen)?.id ?? snapshots[0]?.id ?? "";
   const targetId = snapshots.find(({ id }) => id === target)?.id
+    ?? (parent ? activeId : undefined)
     ?? snapshots.find(({ versionLabel }) => versionLabel === "0.14.0-dev")?.id
     ?? activeId ?? snapshots[0]?.id ?? "";
   const [result, setResult] = useState<{ key: string; diff?: VersionDiff; error?: string }>();

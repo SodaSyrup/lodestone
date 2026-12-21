@@ -306,6 +306,11 @@ dialog { width: min(92vw, 430px); color: inherit; background: var(--panel); bord
 dialog::backdrop { background: #05080dbb; }
 dialog form, dialog label { display: grid; gap: 8px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.version-dialog form { margin-top: 12px; gap: 12px; }
+.version-dialog .version-option { display: flex; align-items: flex-start; }
+.version-option input { margin-top: 2px; }
+.version-option small { display: block; color: var(--quiet); margin-top: 4px; }
+.version-dialog .dialog-actions { justify-content: space-between; }
 .quick-open { margin-top: min(12dvh, 85px); width: min(620px, 94vw); padding: 0; box-shadow: 0 14px 40px #000a; }
 .quick-open form { padding: 8px; }
 .quick-open input { padding: 7px 8px; }
