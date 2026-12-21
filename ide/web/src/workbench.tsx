@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { BlockEntry, RegistryEntry, RegistryKind, Snapshot } from "@lodestone/protocol";
+import type { BlockEntry, EmiStackGroup, ObliteratorConfig, RegistryEntry, RegistryKind, Snapshot } from "@lodestone/protocol";
 import { getJson } from "./compare";
 import { Slot, type SelectEntry, type VisualCatalog } from "./visuals";
-import { matchObliteratorItem, type ObliteratorState } from "./obliterator";
+import { matchObliteratorItem } from "./obliterator";
 
 export const registryLabels = { items: "Items", tags: "Tags", recipes: "Recipes" } as const;
 export type ExplorerKind = RegistryKind | "blocks";
@@ -30,6 +30,7 @@ const paths = {
   chevron: "m7 4 5 5-5 5",
   folder: "M2 5h5l2 2h7v8H2z",
   kubejs: "m5 4-4 5 4 5m8-10 4 5-4 5M10 3 8 15",
+  configs: "M2 4h4m4 0h6M2 9h8m4 0h2M2 14h2m4 0h8M6 2h4v4H6zM10 7h4v4h-4zM4 12h4v4H4z",
   obliterator: "M16 9a7 7 0 1 1-14 0 7 7 0 0 1 14 0zM4 4l10 10",
   terminal: "m3 5 4 4-4 4m6 0h6",
 };
@@ -59,41 +60,105 @@ export function EntryIcon({ kind, entry, catalog }: {
     : <Icon name={kind} />;
 }
 
-export function Explorer({ snapshot, catalog, active, select, loading, error, obliterator }: {
-  obliterator: ObliteratorState;
+interface ObliteratorFilter {
+  obliteratorConfig?: ObliteratorConfig;
+  hideObliterated: boolean;
+}
+
+export function Explorer({ snapshot, catalog, active, select, loading, error, obliteratorConfig,
+  hideObliterated, toggleObliterated, stackGroups }: ObliteratorFilter & {
+  toggleObliterated: () => void;
+  stackGroups?: EmiStackGroup[];
   snapshot?: Snapshot; catalog: VisualCatalog; active?: string; select: (kind: ExplorerKind, id: string, registry?: string) => void; loading: boolean; error: string;
 }) {
   const [filter, setFilter] = useState("");
+  const [groupItems, setGroupItems] = useState(false);
+  const itemGroups = useMemo(() => {
+    const membership = new Map<string, EmiStackGroup>();
+    if (!groupItems || !snapshot || !stackGroups?.length) return membership;
+    const tags = new Map(snapshot.tags.filter(({ registry }) => registry === "minecraft:item")
+      .map(({ id, entries }) => [id, entries]));
+    for (const group of stackGroups) {
+      const explicit = new Set([...group.items, ...group.tags.flatMap((id) => tags.get(id) ?? [])]);
+      const regexes = group.regexes.flatMap((pattern) => {
+        try {
+          return [new RegExp(`^(?:${pattern})$`)];
+        } catch {
+          return [];
+        }
+      });
+      for (const { id } of snapshot.items) {
+        if (!membership.has(id) && (explicit.has(id) || regexes.some((regex) => regex.test(id)))) {
+          membership.set(id, group);
+        }
+      }
+    }
+    return membership;
+  }, [groupItems, snapshot, stackGroups]);
   const [blockEntitiesOnly, setBlockEntitiesOnly] = useState(false);
   const hasBlockEntities = snapshot?.blocks?.some((block) => !!block.blockEntityType);
   const filterBlockEntities = hasBlockEntities && blockEntitiesOnly;
   const query = filter.trim().toLowerCase();
+  const blacklisted = useMemo(() => new Set(snapshot?.items.filter(({ id }) =>
+    matchObliteratorItem(id, obliteratorConfig).blacklisted.length > 0).map(({ id }) => id)), [snapshot, obliteratorConfig]);
   const groups = useMemo(() => ([...registryKinds, "blocks"] as const).map((kind) => {
     const folders = new Map<string, (RegistryEntry | BlockEntry)[]>();
+    const grouped = new Map<EmiStackGroup, RegistryEntry[]>();
+    let count = 0;
     for (const entry of snapshot?.[kind] ?? []) {
+      if (kind === "items" && hideObliterated && blacklisted.has(entry.id)) continue;
       if (kind === "blocks" && filterBlockEntities && !("blockEntityType" in entry && entry.blockEntityType)) continue;
+      const group = kind === "items" ? itemGroups.get(entry.id) : undefined;
       if (query && !entry.id.toLowerCase().includes(query) &&
-        !("name" in entry && entry.name.toLowerCase().includes(query))) continue;
+        !("name" in entry && entry.name.toLowerCase().includes(query)) &&
+        !group?.name.toLowerCase().includes(query)) continue;
+      count++;
+      if (group && "maxStackSize" in entry) {
+        const members = grouped.get(group) ?? [];
+        members.push(entry);
+        grouped.set(group, members);
+        continue;
+      }
       const name = namespace(entry.id);
       const entries = folders.get(name) ?? [];
       entries.push(entry);
       folders.set(name, entries);
     }
-    return { kind, folders: [...folders].sort(([a], [b]) => a.localeCompare(b)),
-      count: [...folders.values()].reduce((total, entries) => total + entries.length, 0) };
-  }), [snapshot, query, filterBlockEntities]);
+    return { kind, folders: [...folders].sort(([a], [b]) => a.localeCompare(b)), grouped, count };
+  }), [snapshot, query, filterBlockEntities, hideObliterated, blacklisted, itemGroups]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const isOpen = (key: string, initial: boolean) => expanded[key] ?? initial;
   const toggle = (key: string, initial: boolean) =>
     setExpanded((current) => ({ ...current, [key]: !(current[key] ?? initial) }));
 
+  function renderEntry(kind: ExplorerKind, entry: RegistryEntry | BlockEntry) {
+    const key = entryKey(kind, entry.id, "registry" in entry ? entry.registry : undefined);
+    const obliterated = kind === "items" && blacklisted.has(entry.id);
+    return <button className={obliterated ? "tree-entry is-obliterated" : "tree-entry"} key={key} aria-current={key === active ? "true" : undefined}
+      title={obliterated ? `${entry.id} · Obliterated` : "registry" in entry ? `${entry.id} · ${entry.registry}` : entry.id}
+      onClick={() => select(kind, entry.id, "registry" in entry ? entry.registry : undefined)}>
+      {"defaultState" in entry ? <Icon name="blocks" /> : <EntryIcon kind={kind} entry={entry} catalog={catalog} />}
+      <span>{entryName(entry.id)}{obliterated && <span className="obliterator-dot" aria-label="Obliterated" />}</span>
+    </button>;
+  }
+
   return <>
     <div className="sidebar-controls"><input type="search" aria-label="Filter explorer" placeholder="Filter registry tree"
-      maxLength={200} value={filter} onChange={(event) => setFilter(event.target.value)} /></div>
+      maxLength={200} value={filter} onChange={(event) => setFilter(event.target.value)} />
+      <div className="explorer-filters">
+        {blacklisted.size > 0 && <button className="obliterator-filter" aria-pressed={hideObliterated} onClick={toggleObliterated}>
+          {hideObliterated ? `Hide Obliterated (${blacklisted.size})` : "Show Obliterated"}
+        </button>}
+        {!!stackGroups?.length && <button className="obliterator-filter" aria-pressed={groupItems} onClick={() => {
+          setGroupItems(!groupItems);
+          if (!groupItems) setExpanded((current) => ({ ...current, items: true }));
+        }}>EMI++ Groups</button>}
+      </div>
+    </div>
     <div className="sidebar-scroll">
       {error && <p className="pane-message" role="alert">{error}</p>}
       {loading && !snapshot && <p className="pane-message" role="status">Loading registries…</p>}
-      {snapshot && groups.map(({ kind, folders, count }) => {
+      {snapshot && groups.map(({ kind, folders, grouped, count }) => {
         const open = isOpen(kind, kind === "recipes" || !!query);
         return <section key={kind}>
           <div className="tree-group-row">
@@ -106,6 +171,17 @@ export function Explorer({ snapshot, catalog, active, select, loading, error, ob
                 if (!blockEntitiesOnly) setExpanded((current) => ({ ...current, blocks: true }));
               }}>Block Entities</button>}
           </div>
+          {open && [...grouped].map(([group, entries]) => {
+            const key = `emi-group:${group.id}`;
+            const show = isOpen(key, !!query);
+            return <div key={key}>
+              <button className="tree-folder emi-group" aria-expanded={show} onClick={() => toggle(key, !!query)}>
+                <Icon name="chevron" /><EntryIcon kind="items" entry={entries[0]} catalog={catalog} />
+                <span>{group.name}</span><span className="tree-count">{entries.length}</span>
+              </button>
+              {show && entries.map((entry) => renderEntry(kind, entry))}
+            </div>;
+          })}
           {open && folders.map(([name, entries]) => {
             const folder = `${kind}:${name}`;
             const initial = !!query || name === "kubejs" || (kind === "blocks" && (name === "minecraft" || !!filterBlockEntities));
@@ -114,16 +190,7 @@ export function Explorer({ snapshot, catalog, active, select, loading, error, ob
               <button className="tree-folder" aria-expanded={show} onClick={() => toggle(folder, initial)}>
                 <Icon name="chevron" /><Icon name="folder" />{name}<span className="tree-count">{entries.length}</span>
               </button>
-              {show && entries.map((entry) => {
-                const key = entryKey(kind, entry.id, "registry" in entry ? entry.registry : undefined);
-                const obliterated = kind === "items" && matchObliteratorItem(entry.id, obliterator.summary?.config).blacklisted.length > 0;
-                return <button className={obliterated ? "tree-entry is-obliterated" : "tree-entry"} key={key} aria-current={key === active ? "true" : undefined}
-                  title={obliterated ? `${entry.id} · Obliterated` : "registry" in entry ? `${entry.id} · ${entry.registry}` : entry.id}
-                  onClick={() => select(kind, entry.id, "registry" in entry ? entry.registry : undefined)}>
-                  {"defaultState" in entry ? <Icon name="blocks" /> : <EntryIcon kind={kind} entry={entry} catalog={catalog} />}
-                  <span>{entryName(entry.id)}{obliterated && <span className="obliterator-dot" aria-label="Obliterated" />}</span>
-                </button>;
-              })}
+              {show && entries.map((entry) => renderEntry(kind, entry))}
             </div>;
           })}
         </section>;
@@ -167,24 +234,34 @@ function useRegistrySearch(query: string, filter: Filter, page: number, activeId
   return activeId && query && result?.key === key ? result : undefined;
 }
 
-function SearchRow({ match: { kind, entry }, catalog, select }: {
-  match: Match; catalog: VisualCatalog; select: SelectEntry;
+function filteredSearch(result: ReturnType<typeof useRegistrySearch>, { obliteratorConfig, hideObliterated }: ObliteratorFilter) {
+  if (!result) return;
+  const matches = result.matches.map((match) => ({
+    ...match,
+    obliterated: match.kind === "items" && matchObliteratorItem(match.entry.id, obliteratorConfig).blacklisted.length > 0,
+  }));
+  return { ...result, matches: hideObliterated ? matches.filter(({ obliterated }) => !obliterated) : matches };
+}
+
+function SearchRow({ match: { kind, entry, obliterated }, catalog, select }: {
+  match: Match & { obliterated: boolean }; catalog: VisualCatalog; select: SelectEntry;
 }) {
   return <button className="search-result" onClick={() => openEntry(select, kind, entry)}>
     <EntryIcon kind={kind} entry={entry} catalog={catalog} />
     <span><strong>{"name" in entry ? entry.name : entryName(entry.id)}</strong>
       <code>{entry.id}{"registry" in entry ? ` · ${entry.registry}` : ""}</code></span>
+    {obliterated && <small className="obliterated-badge">Obliterated</small>}
   </button>;
 }
 
-interface SearchProps {
+interface SearchProps extends ObliteratorFilter {
   activeId?: string;
   revision: number;
   catalog: VisualCatalog;
   select: SelectEntry;
 }
 
-export function SearchPane({ activeId, revision, catalog, select, visible }: SearchProps & { visible: boolean }) {
+export function SearchPane({ activeId, revision, catalog, select, visible, ...obliteratorFilter }: SearchProps & { visible: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (visible) input.current?.focus();
@@ -192,7 +269,7 @@ export function SearchPane({ activeId, revision, catalog, select, visible }: Sea
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [page, setPage] = useState(0);
-  const result = useRegistrySearch(query.trim(), filter, page, activeId, revision);
+  const result = filteredSearch(useRegistrySearch(query.trim(), filter, page, activeId, revision), obliteratorFilter);
   return <>
     <div className="sidebar-controls">
       <input ref={input} type="search" aria-label="Search registries" placeholder="Search registries" maxLength={200}
@@ -224,14 +301,15 @@ function SearchStatus({ query, result }: { query: string; result: ReturnType<typ
   return null;
 }
 
-export function QuickOpen({ close, commands, activeId, revision, catalog, select }: SearchProps & {
+export function QuickOpen({ close, commands, activeId, revision, catalog, select, ...obliteratorFilter }: SearchProps & {
   close: () => void; commands: { name: string; run: () => void }[];
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const text = query.trim();
-  const result = useRegistrySearch(text, "all", 0, activeId, revision);
+  const search = useRegistrySearch(text, "all", 0, activeId, revision);
+  const result = filteredSearch(search, obliteratorFilter);
   const visibleCommands = commands.filter(({ name }) => name.toLowerCase().includes(text.toLowerCase()));
   const matches = result?.matches ?? [];
   const count = matches.length + visibleCommands.length;
@@ -239,7 +317,7 @@ export function QuickOpen({ close, commands, activeId, revision, catalog, select
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
     dialog.current?.querySelector('[data-current="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [active, result]);
+  }, [active, search, obliteratorFilter.hideObliterated]);
 
   return <dialog className="quick-open" ref={dialog} onClose={close} aria-label="Quick Open"
     onKeyDown={(event) => {

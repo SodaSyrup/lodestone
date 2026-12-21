@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { scanPackContent } from "./pack-content";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { BRIDGE_CONNECTION_FILE, PROGRESSION_EXCLUDED_ITEMS, type CreateVersionResult, type InspectorEvent, type InspectorStatus,
   type PakkuSyncResult, type ReleaseVersionRequest, type ReleaseVersionResult, type ReloadRequest, type RunConfig,
-  type RunConfigExecutionResult, type WorkspaceConfig } from "@lodestone/protocol";
+  type RunConfigExecutionResult, type WorkspaceConfig, type WorkspaceConfigFile } from "@lodestone/protocol";
 import { sampleChanges, sampleMods, sampleSnapshots } from "./sample";
 import { browsePath } from "./browse";
 import { BridgeClient } from "./bridge-client";
@@ -16,7 +17,7 @@ import { cachedPlatformUpdates, checkPlatformUpdates, getModrinthIcons, getModri
 import { loadEquipmentStages, loadMilestones, loadNotes, saveEquipmentStage, saveMilestone, saveNote } from "./pack-meta";
 import { modAudit } from "./audit";
 import { equipmentProgression, progression } from "./progression";
-import { fileReloadScope, readWorkspaceFile, separatePack, workspaceRoot, writeWorkspaceFile } from "./files";
+import { fileReloadScope, isIgnored, isWorkspaceDirectory, readWorkspaceFile, separatePack, workspaceRoot, writeWorkspaceFile } from "./files";
 import { createKubeJsScript, findKubeJsReferences, insertKubeJsSnippet, kubeJsScriptFile, kubeJsSummary, syncKubeJsScript } from "./kubejs";
 import { obliteratorFileWorkspace, obliteratorSummary, saveObliteratorConfig, syncObliteratorToInstance, toggleObliteratorEntry } from "./obliterator";
 import { WorkspaceWatcher } from "./watcher";
@@ -74,6 +75,55 @@ let workspace = loadWorkspaceSettings(selection, instancePath ? { instancePath }
 const initialRoot = workspaceRoot(workspace);
 if (initialRoot && (saved === undefined || readJson(workspaceDataPath(initialRoot, "workspace.json")) === undefined)) {
   persistWorkspace(workspace);
+}
+
+const packConfigFolders = [
+  [".pakku/overrides/config", "common"],
+  [".pakku/client-overrides/config", "client"],
+  ["overrides/config", "common"],
+  ["config", "common"],
+] as const;
+
+function editableConfigPath(path: string) {
+  return /\.(toml|json|json5|yml|yaml|properties|ini|cfg|txt)$/i.test(path) &&
+    !/(^|\/)openloader\/packs\//i.test(path) && !isIgnored(path);
+}
+
+function configFileWorkspace(workspace: WorkspaceConfig, path: unknown, rootKind: unknown) {
+  if (typeof path !== "string" || !editableConfigPath(path)) return;
+  if (rootKind === "pack" && workspace.packPath &&
+      packConfigFolders.some(([folder]) => path.startsWith(`${folder}/`))) return workspace;
+  if (rootKind === "instance" && workspace.instancePath && path.startsWith("config/")) {
+    return { ...workspace, packPath: null };
+  }
+}
+
+function workspaceConfigFiles(workspace: WorkspaceConfig) {
+  const files: WorkspaceConfigFile[] = [];
+  function scan(root: string, base: string, side: WorkspaceConfigFile["side"], depth = Infinity, limit = Infinity) {
+    if (!isWorkspaceDirectory(root, base)) return;
+    function walk(folder: string, remaining: number) {
+      const entries = readdirSync(join(root, folder), { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (files.length >= limit) break;
+        const relativePath = `${folder}/${entry.name}`;
+        if (isIgnored(relativePath) || /(^|\/)openloader\/packs(\/|$)/i.test(relativePath)) continue;
+        if (entry.isDirectory() && remaining > 1) walk(relativePath, remaining - 1);
+        if (!entry.isFile() || !editableConfigPath(relativePath)) continue;
+        const stats = lstatSync(join(root, relativePath), { throwIfNoEntry: false });
+        if (!stats?.isFile() || stats.size > 2 * 1024 * 1024) continue;
+        files.push({ relativePath, name: entry.name, folder: folder.slice(base.length + 1), side,
+          rootKind: side === "instance" ? "instance" : "pack", sizeBytes: stats.size });
+      }
+    }
+    walk(base, depth);
+  }
+  if (workspace.packPath) {
+    for (const [folder, side] of packConfigFolders) scan(workspace.packPath, folder, side);
+  }
+  if (!files.length && workspace.instancePath) scan(workspace.instancePath, "config", "instance", 2, 300);
+  return files;
 }
 
 function activeSnapshot() {
@@ -423,9 +473,10 @@ async function post(request: Request, path: string) {
     if (syncAndReload !== undefined && typeof syncAndReload !== "boolean") {
       return failure("Invalid sync and reload option.");
     }
-    const obliteratorWorkspace = obliteratorFileWorkspace(workspace, file, body.rootKind);
-    const script = obliteratorWorkspace || body.rootKind === undefined ? undefined : kubeJsScriptFile(workspace, file, body.rootKind);
-    const fileWorkspace = obliteratorWorkspace ?? (script?.kind === "instance" ? { ...workspace, packPath: null } : workspace);
+    const configWorkspace = configFileWorkspace(workspace, file, body.rootKind) ??
+      obliteratorFileWorkspace(workspace, file, body.rootKind);
+    const script = configWorkspace || body.rootKind === undefined ? undefined : kubeJsScriptFile(workspace, file, body.rootKind);
+    const fileWorkspace = configWorkspace ?? (script ? { ...workspace, packPath: script.workspacePath } : workspace);
     const scriptScope = script?.reloadScope;
     const scope = script ? (scriptScope === "SERVER_DATA" || scriptScope === "CLIENT_ASSETS" ? scriptScope : undefined)
       : fileReloadScope(workspace, file);
@@ -673,14 +724,16 @@ const server = Bun.serve({
       }
       if (url.pathname === "/api/obliterator") return Response.json(obliteratorSummary(workspace, activeSnapshot().mods));
       if (url.pathname === "/api/kubejs") return Response.json(kubeJsSummary(workspace));
+      if (url.pathname === "/api/configs/files") return Response.json({ files: workspaceConfigFiles(workspace) });
       if (url.pathname === "/api/file") {
         const path = url.searchParams.get("path");
         const rootKind = url.searchParams.get("rootKind");
-        const obliteratorWorkspace = obliteratorFileWorkspace(workspace, path, rootKind);
-        const script = obliteratorWorkspace || rootKind === null ? undefined : kubeJsScriptFile(workspace, path, rootKind);
-        const fileWorkspace = obliteratorWorkspace ?? (script?.kind === "instance" ? { ...workspace, packPath: null } : workspace);
+        const configWorkspace = configFileWorkspace(workspace, path, rootKind) ??
+          obliteratorFileWorkspace(workspace, path, rootKind);
+        const script = configWorkspace || rootKind === null ? undefined : kubeJsScriptFile(workspace, path, rootKind);
+        const fileWorkspace = configWorkspace ?? (script ? { ...workspace, packPath: script.workspacePath } : workspace);
         const file = readWorkspaceFile(fileWorkspace, path);
-        return Response.json(script || obliteratorWorkspace ? { ...file, rootKind, reloadScope: script?.reloadScope } : file);
+        return Response.json(script || configWorkspace ? { ...file, rootKind, reloadScope: script?.reloadScope } : file);
       }
       if (url.pathname === "/api/overlay") {
         const { summary } = await overlay();
@@ -716,6 +769,7 @@ const server = Bun.serve({
       }
       if (url.pathname === "/api/run-configs") return Response.json(loadRunConfigs(workspaceRoot(workspace)));
       if (url.pathname === "/api/workspace") return Response.json(workspace);
+      if (url.pathname === "/api/pack/content") return Response.json(scanPackContent(workspace));
       if (url.pathname === "/api/prism/instances") return Response.json(await listPrismInstances(workspace.prismRoot));
       if (url.pathname === "/api/platforms/updates") return Response.json(cachedPlatformUpdates(workspace.packPath));
       const projectRoute = /^\/api\/platforms\/project\/([^/]+)$/.exec(url.pathname);

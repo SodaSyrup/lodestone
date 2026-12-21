@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -63,6 +64,7 @@ function readInstances(root: string | null): PrismGroupSummary[] {
   if (!root || !existsSync(join(root, "instances"))) return [];
   const folder = join(root, "instances");
   const membership = new Map<string, string>();
+  const builtHashes = new Map<string, string>();
   for (const [name, value] of Object.entries(object(readGroups(folder).groups))) {
     groups.set(name, { name, instances: [] });
     const ids = object(value).instances;
@@ -89,15 +91,24 @@ function readInstances(root: string | null): PrismGroupSummary[] {
     const bridgePath = [instancePath, path].find((candidate) => existsSync(join(candidate, BRIDGE_CONNECTION_FILE)));
     const group = membership.get(entry.name) ?? null;
     const summary = groups.get(group) ?? { name: group, instances: [] };
+    const minecraftVersion = versions.get("net.minecraft") ?? null;
+    const mods = join(instancePath, "mods");
+    const installed = bridgeFiles(mods);
+    const built = installed.length && loader && minecraftVersion ? findBridgeJar(loader, minecraftVersion) : undefined;
+    let bridgeOutdated: boolean | undefined;
+    if (built) {
+      const hash = builtHashes.get(built) ?? jarHash(built);
+      builtHashes.set(built, hash);
+      bridgeOutdated = installed.some((name) => jarHash(join(mods, name)) !== hash);
+    }
     const instance: PrismInstance = {
       id: entry.name, name, instancePath: bridgePath ?? instancePath, hasBridge: !!bridgePath,
       worlds: listWorlds(instancePath),
-      bridgeInstalled: ["minecraft", ".minecraft"].some((folder) => files(join(path, folder, "mods"))
-        .some((name) => /^lodestone_bridge.*\.jar$/.test(name))),
+      bridgeInstalled: installed.length > 0, bridgeOutdated,
       minMemoryMb: memoryValue(settings.get("MinMemAlloc")),
       maxMemoryMb: memoryValue(settings.get("MaxMemAlloc")),
       javaPath: settings.get("JavaPath"), notes: settings.get("notes"),
-      minecraftVersion: versions.get("net.minecraft") ?? null, loader,
+      minecraftVersion, loader,
       loaderVersion: loader ? versions.get(loaderIds[loader]) ?? null : null,
     };
     summary.instances.push(instance);
@@ -147,7 +158,7 @@ export async function createPrismInstance(custom: string | null, body: Record<st
   const root = custom ?? detectPrismRoot();
   if (!root || !existsSync(root)) throw new Error("Set a valid Prism Launcher folder first.");
   const settings = memorySettings(minMemoryMb, maxMemoryMb);
-  const jar = installBridge ? bridgeJar(loader) : undefined;
+  const jar = installBridge ? bridgeJar(loader, minecraftVersion) : undefined;
   const version = loaderVersion ?? await recommendedLoaderVersion(loader, minecraftVersion);
   const instances = join(root, "instances");
   mkdirSync(instances, { recursive: true });
@@ -191,12 +202,27 @@ function files(path: string) {
   }
 }
 
-function bridgeJar(loader: keyof typeof loaderIds) {
-  const lib = resolve(import.meta.dir, "../../bridge/versions", `1.21.1-${loader}/build/libs`);
-  const jar = files(lib).filter((name) => name.startsWith("lodestone_bridge-") && name.endsWith(`-${loader}.jar`) &&
-    !/-(?:sources|dev)-[^-]+\.jar$/.test(name)).sort().at(-1);
-  if (!jar) throw new PrismNotFound(`Build the Lodestone Bridge JAR for ${loader} first.`);
-  return join(lib, jar);
+function bridgeFiles(folder: string) {
+  return files(folder).filter((name) => /^lodestone_bridge-.*\.jar$/.test(name));
+}
+
+function jarHash(path: string) {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+function findBridgeJar(loader: keyof typeof loaderIds, minecraftVersion: string) {
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,63}$/.test(minecraftVersion)) return;
+  const lib = resolve(import.meta.dir, "../../bridge/versions", `${minecraftVersion}-${loader}/build/libs`);
+  const jars = bridgeFiles(lib).filter((name) => name.endsWith(`-${loader}.jar`) &&
+    !/-(?:sources|dev)-[^-]+\.jar$/.test(name));
+  return jars.map((name) => ({ path: join(lib, name), modified: statSync(join(lib, name)).mtimeMs }))
+    .sort((a, b) => b.modified - a.modified || b.path.localeCompare(a.path))[0]?.path;
+}
+
+function bridgeJar(loader: keyof typeof loaderIds, minecraftVersion: string) {
+  const jar = findBridgeJar(loader, minecraftVersion);
+  if (!jar) throw new PrismNotFound(`Build the Lodestone Bridge JAR for Minecraft ${minecraftVersion} and ${loader} first.`);
+  return jar;
 }
 
 function copyBridge(path: string, jar: string) {
@@ -206,6 +232,9 @@ function copyBridge(path: string, jar: string) {
   const temp = `${jarPath}.${crypto.randomUUID()}.tmp`;
   try {
     copyFileSync(jar, temp);
+    for (const name of bridgeFiles(mods)) {
+      if (name !== basename(jar)) rmSync(join(mods, name), { force: true });
+    }
     renameSync(temp, jarPath);
   } finally {
     rmSync(temp, { force: true });
@@ -229,7 +258,8 @@ export function findPrismInstance(custom: string | null, dir: unknown) {
 export function installBridgeToInstance(custom: string | null, dir: unknown) {
   const { folder, instance } = findPrismInstance(custom, dir);
   if (!instance.loader) throw new Error("The instance must use Fabric or NeoForge.");
-  return copyBridge(folder, bridgeJar(instance.loader));
+  if (!instance.minecraftVersion) throw new Error("The instance must specify a Minecraft version.");
+  return copyBridge(folder, bridgeJar(instance.loader, instance.minecraftVersion));
 }
 
 const settingLine = /^(\s*([^#;=\s]+)[ \t]*=[ \t]*)(.*)$/;

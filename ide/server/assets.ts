@@ -183,28 +183,75 @@ export function assetSetupStatus({ minecraftJarPath, prismRoot }: WorkspaceConfi
   return { configured: !!minecraftJarPath, valid, minecraftJarPath, version, error, detectedJars };
 }
 
-function directorySource(root: string, stripAssets = false): AssetSource {
+type ResourceLayer = { path: string; archive?: boolean; assets?: boolean; data?: boolean };
+
+let archiveWorkspace: string;
+
+export function workspaceResourceLayers({ packPath, instancePath, minecraftJarPath }: WorkspaceConfig) {
+  const key = JSON.stringify([packPath, instancePath, minecraftJarPath]);
+  if (key !== archiveWorkspace) {
+    archives.clear();
+    archiveWorkspace = key;
+  }
+
+  const layers: ResourceLayer[] = [];
+  function directory(path: string, assets: boolean, data: boolean) {
+    layers.push({ path, assets, data });
+  }
+  function packs(root: string, assets: boolean, data: boolean) {
+    for (const entry of children(root)) {
+      const path = join(root, entry.name);
+      if (entry.isDirectory()) directory(path, assets, data);
+      else if (/\.(zip|jar)$/i.test(entry.name)) layers.push({ path, archive: true, assets, data });
+      else if (entry.isSymbolicLink()) directory(path, assets, data);
+    }
+  }
+
+  if (packPath) {
+    const client = join(packPath, ".pakku/client-overrides");
+    const common = join(packPath, ".pakku/overrides");
+    const overrides = join(packPath, "overrides");
+
+    directory(join(client, "kubejs"), true, false);
+    packs(join(client, "resourcepacks"), true, false);
+    directory(join(common, "kubejs"), true, true);
+    packs(join(common, "config/openloader/packs"), true, true);
+    directory(join(overrides, "kubejs"), true, true);
+    directory(join(packPath, "kubejs"), true, true);
+
+    // Keep support for loose resources and packs in the legacy layout.
+    directory(overrides, true, true);
+    directory(join(overrides, "resourcepacks"), true, false);
+    packs(join(overrides, "resourcepacks"), true, false);
+    packs(join(overrides, "datapacks"), false, true);
+    directory(packPath, true, true);
+    packs(join(packPath, "datapacks"), false, true);
+  }
+  if (instancePath) {
+    directory(join(instancePath, "kubejs"), true, true);
+    packs(join(instancePath, "resourcepacks"), true, false);
+    packs(join(instancePath, "config/openloader/packs"), true, true);
+    directory(instancePath, true, true);
+    directory(join(instancePath, "resourcepacks"), true, false);
+    packs(join(instancePath, "datapacks"), false, true);
+  }
+  return layers;
+}
+
+function directorySource(root: string): AssetSource {
   return (name) => {
     try {
-      return readFileSync(join(root, stripAssets ? name.slice("assets/".length) : name));
+      return readFileSync(join(root, name));
     } catch {
       return undefined;
     }
   };
 }
 
-function* assetSources({ packPath, instancePath, minecraftJarPath }: WorkspaceConfig) {
-  for (const root of [packPath && join(packPath, "overrides"), instancePath]) {
-    if (!root) continue;
-    yield directorySource(root);
-    const packs = join(root, "resourcepacks");
-    yield directorySource(packs);
-    for (const entry of children(packs)) {
-      const path = join(packs, entry.name);
-      if (/\.(zip|jar)$/i.test(entry.name)) yield zipSource(path);
-      else if (entry.isDirectory() || entry.isSymbolicLink()) yield directorySource(path);
-    }
-    yield directorySource(join(root, "kubejs/assets"), true);
+function* assetSources(workspace: WorkspaceConfig) {
+  const { instancePath, minecraftJarPath } = workspace;
+  for (const layer of workspaceResourceLayers(workspace)) {
+    if (layer.assets) yield layer.archive ? zipSource(layer.path) : directorySource(layer.path);
   }
   if (instancePath) {
     const mods = join(instancePath, "mods");

@@ -223,7 +223,7 @@ code { overflow-wrap: anywhere; }
 .pills button { padding: 1px 6px; font-size: 12px; color: var(--muted); background: transparent; border-color: transparent; }
 .pills button[aria-pressed="true"] { background: var(--active); border-color: #2b5142; color: #b3ebc9; }
 .search-result { min-height: 32px; padding: 5px 9px; }
-.search-result > span:last-child { min-width: 0; }
+.search-result > span:nth-child(2) { flex: 1; min-width: 0; }
 .search-result strong, .search-result code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-result code { font-size: 11px; color: var(--muted); }
 .pagination { display: flex; gap: 6px; align-items: center; justify-content: center; padding: 8px; }
@@ -493,39 +493,42 @@ dialog form, dialog label { display: grid; gap: 8px; }
   .furnace-flame, .furnace-container .recipe-arrow { animation: none; }
 }
 .workstation-layout {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
+  justify-items: start;
   gap: 8px;
-  width: fit-content;
   max-width: 100%;
   padding: 8px;
+}
+.workstation-flow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
 }
 .workstation-grid {
   display: flex;
   flex-wrap: wrap;
   max-width: min(100%, calc(3 * var(--slot)));
 }
-.workstation-result {
+.workstation-grid.mechanical-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  justify-items: center;
-  gap: 4px 8px;
-  max-width: 100%;
+  max-width: none;
 }
+.workstation-flow > .slot { flex-shrink: 0; }
 .workstation-badge {
-  grid-column: 1;
-  padding: 2px 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
   background: #555;
   border: 1px solid #373737;
-  border-radius: 3px;
+  border-radius: 12px;
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
   overflow-wrap: anywhere;
 }
-.workstation-result .recipe-arrow { grid-area: 2 / 1; }
-.workstation-result .slot-output { grid-area: 2 / 2; }
+.workstation-arrow { color: #444; font-size: 1.4rem; }
 
 .compare { width: min(100%, 76rem); margin-inline: auto; }
 .compare-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 0.7rem 1rem; }
@@ -1055,3 +1058,43 @@ dialog form, dialog label { display: grid; gap: 8px; }
   pointer-events: none;
   transform: rotate(-35deg);
 }
+
+.config-folder { padding: .35rem .65rem; font-weight: 600; overflow-wrap: anywhere; }
+.config-file { padding-left: 1rem; justify-content: space-between; gap: .5rem; }
+.config-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.config-file small, .obliterated-badge {
+  flex-shrink: 0;
+  padding: .1rem .35rem;
+  border: 1px solid currentColor;
+  border-radius: .5rem;
+  opacity: .7;
+}
+.config-check, .config-spec-toolbar, .config-spec-group > header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.config-spec-view { padding: 1rem; }
+.config-spec-toolbar { margin-bottom: 1rem; }
+.config-spec-group > header { justify-content: space-between; overflow-wrap: anywhere; }
+.config-spec { padding: .65rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.config-spec p { margin: .35rem 0 0; white-space: pre-wrap; }
+.config-values { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin: .3rem 0; }
+.config-values code { margin-left: .25rem; white-space: pre-wrap; }
+.config-spec.is-modified .config-values > :first-child { color: var(--accent); font-weight: 700; }
+.obliterator-filter { align-self: flex-start; padding: .25rem .55rem; border-radius: 1rem; font-size: .75rem; }
+.obliterator-filter[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+
+.explorer-filters, .pack-content-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.explorer-filters:empty { display: none; }
+.tree-folder.emi-group > span:nth-last-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pack-content-card .pack-content-badges, .pack-content-card .pack-content-description { margin-top: 8px; }
+.pack-content-row { text-align: left; }
+.pack-content-path, .pack-content-description { display: block; overflow-wrap: anywhere; }
+.pack-content-description { white-space: pre-line; }
+.change-badge.bridge-outdated { color: var(--gold); border-radius: 999px; }

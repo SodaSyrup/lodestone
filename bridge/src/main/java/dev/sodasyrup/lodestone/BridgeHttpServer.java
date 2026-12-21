@@ -304,18 +304,22 @@ final class BridgeHttpServer {
     private CompletableFuture<BridgeSnapshot> snapshot() {
         var server = LodestoneBridge.server;
         var client = LodestoneBridge.client;
-        if (server != null) {
-            return onThread(server, () -> {
-                if (LodestoneBridge.server != server) {
-                    throw new IllegalStateException("The level stopped before the snapshot");
-                }
-                return BridgeSnapshot.capture(loader, server, client != null);
-            });
+        if (server == null) {
+            if (client != null) {
+                return onThread(client.executor(),
+                        () -> BridgeSnapshot.capture(loader, null, BridgeSnapshot.captureClientItems()));
+            }
+            return CompletableFuture.completedFuture(BridgeSnapshot.capture(loader, null, null));
         }
-        if (client != null) {
-            return onThread(client.executor(), () -> BridgeSnapshot.capture(loader, null, true));
-        }
-        return CompletableFuture.completedFuture(BridgeSnapshot.capture(loader, null, false));
+        CompletableFuture<List<BridgeSnapshot.Item>> items = client == null
+                ? CompletableFuture.completedFuture(null)
+                : onThread(client.executor(), BridgeSnapshot::captureClientItems);
+        return items.thenCompose(clientItems -> onThread(server, () -> {
+            if (LodestoneBridge.server != server) {
+                throw new IllegalStateException("The level stopped before the snapshot");
+            }
+            return BridgeSnapshot.capture(loader, server, clientItems);
+        }));
     }
 
     private static void handleIcon(ChannelHandlerContext context, QueryStringDecoder uri) {

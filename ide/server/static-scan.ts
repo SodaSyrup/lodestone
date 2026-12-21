@@ -6,7 +6,7 @@ import type {
   BlockEntry, ItemEntry, LootTableEntry, ModEntry, RecipeEntry, RecipeIngredient,
   Snapshot, TagEntry, WorkspaceConfig, WorldgenSummary,
 } from "@lodestone/protocol";
-import { readArchive } from "./assets";
+import { readArchive, workspaceResourceLayers } from "./assets";
 import { object, string } from "./local-json";
 import { normalizeModId, readPakkuPack, versionFromFileName } from "./pakku";
 
@@ -67,13 +67,17 @@ function ingredients(value: unknown): RecipeIngredient[] {
 
 function recipe(id: string, data: Record<string, unknown>): RecipeEntry | undefined {
   const type = resourceId(data.type);
-  const output = data.result ?? data.output;
+  const output = data.result ?? data.output ?? list(data.results).find((value) => {
+    const result = object(value);
+    return resourceId(result.id ?? result.item ?? value);
+  });
   const result = object(output);
   const item = resourceId(result.id ?? result.item ?? output);
   if (!type) return;
   const entry: RecipeEntry = { id, type, ingredients: [],
     result: item ? { item, count: typeof result.count === "number" ? result.count : 1 } : null };
   switch (type) {
+    case "create:mechanical_crafting":
     case "minecraft:crafting_shaped": {
       const pattern = list(data.pattern).flatMap((row) => typeof row === "string" ? [row] : []);
       const key = object(data.key);
@@ -250,6 +254,7 @@ export function scanWorkspaceSnapshot(workspace: WorkspaceConfig): Snapshot {
     }
   }
 
+  const layers = workspaceResourceLayers(workspace);
   if (minecraftJarPath) readArchive(minecraftJarPath, (names, read) => {
     const version = json(read, "version.json");
     minecraftVersion ??= string(version?.id) ?? string(version?.name)
@@ -258,7 +263,7 @@ export function scanWorkspaceSnapshot(workspace: WorkspaceConfig): Snapshot {
   });
   if (instancePath) {
     const dir = join(instancePath, "mods");
-    for (const file of children(dir)) {
+    for (const file of children(dir).reverse()) {
       if (!/\.jar$/i.test(file.name) || (!file.isFile() && !file.isSymbolicLink())) continue;
       readArchive(join(dir, file.name), (names, read) => {
         const local = jarMods(file.name, read, minecraftVersion ?? "");
@@ -277,16 +282,17 @@ export function scanWorkspaceSnapshot(workspace: WorkspaceConfig): Snapshot {
       });
     }
   }
-  const roots = new Set([packPath, packPath && join(packPath, "overrides"), instancePath]);
-  for (const root of roots) {
-    if (!root) continue;
-    scan(files(root, "assets"), (path) => readFile(join(root, path)));
-    scan(files(root, "data"), (path) => readFile(join(root, path)));
-    const dir = join(root, "datapacks");
-    for (const child of children(dir)) {
-      const path = join(dir, child.name);
-      if (child.isDirectory()) scan(files(path, "data"), (name) => readFile(join(path, name)));
-      else if (/\.(zip|jar)$/i.test(child.name)) readArchive(path, scan);
+  // Later sources override earlier entries and translation keys.
+  for (const { path, archive, assets, data } of layers.reverse()) {
+    if (archive) {
+      readArchive(path, (names, read) => {
+        scan([...names].filter((name) =>
+          (assets && name.startsWith("assets/")) || (data && name.startsWith("data/"))), read);
+      });
+    } else {
+      const read = (name: string) => readFile(join(path, name));
+      if (assets) scan(files(path, "assets"), read);
+      if (data) scan(files(path, "data"), read);
     }
   }
 

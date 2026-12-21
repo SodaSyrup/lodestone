@@ -109,6 +109,15 @@ export interface RecipeEntry {
   result: { item: string; count: number } | null;
 }
 
+export interface WorkspaceConfigFile {
+  relativePath: string;
+  name: string;
+  folder: string;
+  side: "common" | "client" | "instance";
+  rootKind: "pack" | "instance";
+  sizeBytes: number;
+}
+
 export interface ConfigSpecEntry {
   modId: string;
   file: string;
@@ -430,6 +439,7 @@ export interface PrismInstance {
   loaderVersion: string | null;
   hasBridge: boolean;
   bridgeInstalled: boolean;
+  bridgeOutdated?: boolean;
   worlds: string[];
   minMemoryMb?: number;
   maxMemoryMb?: number;
@@ -754,4 +764,30 @@ export interface ObliteratorToggleRequest {
   list: ObliteratorListKey;
   entry: string;
   enabled: boolean;
+}
+
+export interface PackContentEntry {
+  id: string;
+  name: string;
+  source: "openloader" | "resourcepack" | "kubejs";
+  side: "common" | "client" | "instance";
+  format: "folder" | "zip";
+  hasData: boolean;
+  hasAssets: boolean;
+  packFormat?: number;
+  description?: string;
+  relativePath: string;
+}
+
+export interface EmiStackGroup {
+  id: string;
+  name: string;
+  items: string[];
+  tags: string[];
+  regexes: string[];
+}
+
+export interface PackContentSummary {
+  packs: PackContentEntry[];
+  stackGroups: EmiStackGroup[];
 }

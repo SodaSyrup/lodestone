@@ -1,9 +1,11 @@
 import { useState } from "react";
-import type { EntityEntry, LootTableEntry, Snapshot, VillagerTradeEntry, WorldgenSummary } from "@lodestone/protocol";
+import type { EntityEntry, PackContentEntry, LootTableEntry, Snapshot, VillagerTradeEntry, WorldgenSummary } from "@lodestone/protocol";
 import { Slot, type SelectEntry, type VisualCatalog } from "./visuals";
 import { namespace } from "./workbench";
 
-const views = ["Entities", "Loot Tables", "Villager Trades", "Worldgen"] as const;
+const packView = "Data & Resource Packs";
+const views = ["Entities", "Loot Tables", "Villager Trades", "Worldgen", packView] as const;
+type PackContentProps = { packs?: PackContentEntry[]; packError: string };
 const worldgenLabels = {
   biomes: "Biomes",
   structures: "Structures",
@@ -18,7 +20,7 @@ type Matches = (...values: string[]) => boolean;
 type WorldView = typeof views[number];
 export type WorldSelection = { view: WorldView; id?: string; kind?: keyof WorldgenSummary; label: string };
 
-export function WorldSidebar({ snapshot, error, open }: {
+export function WorldSidebar({ snapshot, error, open, packs, packError }: PackContentProps & {
   snapshot?: Snapshot; error: string; open: (selection: WorldSelection) => void;
 }) {
   const [view, setView] = useState<WorldView>("Entities");
@@ -26,6 +28,7 @@ export function WorldSidebar({ snapshot, error, open }: {
   const query = filter.trim().toLowerCase();
   const matches: Matches = (...values) => values.some((value) => value.toLowerCase().includes(query));
   const rows: Omit<WorldSelection, "view">[] = [];
+  const visiblePacks = view === packView ? packs?.filter((entry) => matches(entry.name, entry.relativePath, entry.description ?? "")) : undefined;
   if (view === "Entities") {
     for (const entry of snapshot?.entities ?? []) {
       if (matches(entry.id, entry.name, entry.category, entry.modId ?? "")) rows.push({ id: entry.id, label: entry.name });
@@ -42,7 +45,7 @@ export function WorldSidebar({ snapshot, error, open }: {
       }
     }
     for (const id of [...professions].sort()) rows.push({ id, label: id });
-  } else {
+  } else if (view === "Worldgen") {
     for (const kind of worldgenKinds) {
       for (const id of snapshot?.worldgen?.[kind] ?? []) {
         if (matches(id, worldgenLabels[kind])) rows.push({ id, kind, label: id });
@@ -50,6 +53,8 @@ export function WorldSidebar({ snapshot, error, open }: {
     }
   }
 
+  const ready = view === packView ? packs : snapshot;
+  const viewError = view === packView ? packError : error;
   return <>
     <div className="sidebar-controls">
       <label>Category <select value={view} onChange={(event) => {
@@ -58,12 +63,17 @@ export function WorldSidebar({ snapshot, error, open }: {
       }}>{views.map((name) => <option key={name}>{name}</option>)}</select></label>
       <input type="search" value={filter} onChange={(event) => setFilter(event.target.value)}
         aria-label={`Filter ${view.toLowerCase()}`} placeholder={`Filter ${view.toLowerCase()}`} />
-      <button disabled={!snapshot} onClick={() => open({ view, label: view })}>Open Full View</button>
+      <button disabled={!ready} onClick={() => open({ view, label: view })}>Open Full View</button>
     </div>
     <div className="sidebar-scroll">
-      {error && <p className="pane-message" role="alert">{error}</p>}
-      {!snapshot && !error && <p className="pane-message" role="status">Loading snapshot…</p>}
-      {snapshot && !rows.length && <p className="pane-message">No matching entries.</p>}
+      {viewError && <p className="pane-message" role="alert">{viewError}</p>}
+      {!ready && !viewError && <p className="pane-message" role="status">{view === packView ? "Loading packs…" : "Loading snapshot…"}</p>}
+      {ready && !(visiblePacks?.length ?? rows.length) && <p className="pane-message">No matching entries.</p>}
+      {visiblePacks?.map((entry) => <button className="sidebar-row stacked pack-content-row" key={entry.id}
+        onClick={() => open({ view, id: entry.id, label: entry.name })}>
+        <span>{entry.name}</span>
+        <PackMetadata entry={entry} />
+      </button>)}
       {rows.map((row) => <button className="sidebar-row" key={JSON.stringify([row.kind, row.id])} title={row.id}
         onClick={() => open({ ...row, view })}>
         <span>{row.label}</span>{row.kind && <small>{worldgenLabels[row.kind]}</small>}
@@ -72,16 +82,18 @@ export function WorldSidebar({ snapshot, error, open }: {
   </>;
 }
 
-export function WorldData({ snapshot, error, catalog, select, selection }: ItemContext & {
+export function WorldData({ snapshot, error, catalog, select, selection, packs, packError }: ItemContext & PackContentProps & {
   snapshot?: Snapshot; error: string; selection: WorldSelection;
 }) {
   const { view, id, kind, label } = selection;
   return <section className="world-data" aria-label="World & Data">
     <div className="breadcrumb-bar"><strong>{label}</strong></div>
     <div className="world-data-scroll">
-      {error && <p role="alert">{error}</p>}
-      {!snapshot && !error && <p role="status">Loading snapshot…</p>}
-      {snapshot && <>
+      {view === packView && (packError ? <p role="alert">{packError}</p> : packs ?
+        <PackContent entries={packs.filter((entry) => !id || entry.id === id)} /> : <p role="status">Loading packs…</p>)}
+      {view !== packView && error && <p role="alert">{error}</p>}
+      {view !== packView && !snapshot && !error && <p role="status">Loading snapshot…</p>}
+      {view !== packView && snapshot && <>
         {view === "Entities" && <Entities entries={(snapshot.entities ?? []).filter((entry) => !id || entry.id === id)} />}
         {view === "Loot Tables" && <LootTables entries={(snapshot.lootTables ?? []).filter((entry) => !id || entry.id === id)}
           catalog={catalog} select={select} />}
@@ -91,6 +103,30 @@ export function WorldData({ snapshot, error, catalog, select, selection }: ItemC
       </>}
     </div>
   </section>;
+}
+
+function PackContent({ entries }: { entries: PackContentEntry[] }) {
+  return entries.length ? <div className="world-card-grid">
+    {entries.map((entry) => <article className="world-card pack-content-card" key={entry.id}>
+      <h3>{entry.name}</h3>
+      <PackMetadata entry={entry} />
+    </article>)}
+  </div> : <p>No matching packs.</p>;
+}
+
+function PackMetadata({ entry }: { entry: PackContentEntry }) {
+  return <>
+    <code className="pack-content-path">{entry.relativePath}</code>
+    <span className="pack-content-badges">
+      {entry.hasData && <Badge id="Datapack" />}
+      {(entry.hasAssets || entry.source === "resourcepack") && <Badge id="Resourcepack" />}
+      {entry.source === "openloader" && <Badge id="OpenLoader" />}
+      {entry.side === "client" && <Badge id="Client" />}
+      {entry.side === "instance" && <Badge id="Instance" />}
+      {entry.packFormat !== undefined && <Badge id={`Pack format ${entry.packFormat}`} />}
+    </span>
+    {entry.description && <span className="pack-content-description">{entry.description}</span>}
+  </>;
 }
 
 function Badge({ id }: { id: string }) {

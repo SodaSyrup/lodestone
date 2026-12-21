@@ -6,7 +6,11 @@ import { isWorkspaceDirectory, readWorkspaceFile, workspaceFiles, writeWorkspace
 import { classifyReloadScope } from "./reload-scope";
 
 const buckets = ["startup_scripts", "server_scripts", "client_scripts"] as const;
-const packFolders = [".pakku/overrides/kubejs", "overrides/kubejs", "kubejs"];
+const commonOverrides = ".pakku/overrides";
+const clientOverrides = [".pakku/client-overrides", "client-overrides"];
+const packFolders = [
+  `${commonOverrides}/kubejs`, `${clientOverrides[0]}/kubejs`, "overrides/kubejs", `${clientOverrides[1]}/kubejs`, "kubejs",
+];
 const scriptExtension = /\.[jt]s$/i;
 const errorLimit = 50;
 const logBlockSize = 64 * 1024;
@@ -23,20 +27,28 @@ const templates = {
 type RootKind = KubeJsSummary["rootKind"];
 type Location = { workspacePath: string; folder: string; kind: RootKind };
 
-function detectRoot(workspace: WorkspaceConfig): Location | undefined {
+function detectRoots(workspace: WorkspaceConfig): Location[] {
   for (const kind of ["pack", "instance"] as const) {
     const path = kind === "pack" ? workspace.packPath : workspace.instancePath;
-    if (!path) continue;
-    if (!lstatSync(path, { throwIfNoEntry: false })) continue;
+    if (!path || !lstatSync(path, { throwIfNoEntry: false })) continue;
     const workspacePath = realpathSync(path);
-    for (const folder of kind === "pack" ? packFolders : ["kubejs"]) {
-      if (isWorkspaceDirectory(workspacePath, folder)) return { workspacePath, folder, kind };
-    }
+    const roots = (kind === "pack" ? packFolders : ["kubejs"])
+      .filter((folder) => isWorkspaceDirectory(workspacePath, folder))
+      .map((folder) => ({ workspacePath, folder, kind }));
+    if (roots.length) return roots;
   }
+  return [];
 }
 
-function writableRoot(workspace: WorkspaceConfig): Location {
-  const detected = detectRoot(workspace);
+function writableRoot(workspace: WorkspaceConfig, bucket: KubeJsScriptBucket): Location {
+  const [detected] = detectRoots(workspace);
+  if (workspace.packPath && lstatSync(workspace.packPath, { throwIfNoEntry: false })) {
+    const workspacePath = realpathSync(workspace.packPath);
+    const parent = bucket === "client_scripts"
+      ? clientOverrides.find((folder) => isWorkspaceDirectory(workspacePath, folder))
+      : isWorkspaceDirectory(workspacePath, commonOverrides) ? commonOverrides : undefined;
+    if (parent) return { workspacePath, folder: `${parent}/kubejs`, kind: "pack" };
+  }
   if (detected) return detected;
   const path = workspace.packPath ?? workspace.instancePath;
   if (!path) throw new Error("Set a pack or instance folder first.");
@@ -57,8 +69,9 @@ function scriptScope(bucket: KubeJsScriptBucket) {
 }
 
 export function kubeJsScriptFile(workspace: WorkspaceConfig, path: unknown, rootKind: unknown) {
-  const root = detectRoot(workspace);
-  if (!root || root.kind !== rootKind || typeof path !== "string" || !path.startsWith(`${root.folder}/`)) {
+  if (typeof path !== "string") throw new Error("Open a KubeJS script file.");
+  const root = detectRoots(workspace).find((root) => root.kind === rootKind && path.startsWith(`${root.folder}/`));
+  if (!root) {
     throw new Error("Open a script from the current KubeJS folder.");
   }
   const relativePath = path.slice(root.folder.length + 1);
@@ -89,7 +102,7 @@ export function createKubeJsScript(workspace: WorkspaceConfig, { bucket, name, t
   if (typeof template !== "string" || !Object.hasOwn(templates, template)) throw new Error("Select a script template.");
   const starter = templates[template as keyof typeof templates];
   if (!(starter.buckets as readonly string[]).includes(scriptBucket)) throw new Error("Select a template for this script folder.");
-  const root = writableRoot(workspace);
+  const root = writableRoot(workspace, scriptBucket);
   const directory = `${root.folder}/${scriptBucket}`;
   ensureDirectories(root.workspacePath, directory);
   const relativePath = `${directory}/${cleanName}.js`;
@@ -148,28 +161,27 @@ function logErrors(instancePath: string | null): KubeJsLogError[] {
   return matches.sort((a, b) => b.time - a.time).slice(0, errorLimit).map(({ error }) => error);
 }
 
-function listScripts(root: Location | undefined) {
+function listScripts(root: Location) {
   const scripts: KubeJsSummary["scripts"] = [];
-  if (root) {
-    for (const bucket of buckets) {
-      const folder = `${root.folder}/${bucket}`;
-      if (!isWorkspaceDirectory(root.workspacePath, folder)) continue;
-      const paths = [...workspaceFiles(root.workspacePath, folder)].filter((path) => scriptExtension.test(path)).sort();
-      for (const relativePath of paths) {
-        const path = join(root.workspacePath, relativePath);
-        const stat = lstatSync(path, { throwIfNoEntry: false });
-        if (stat?.isFile()) scripts.push({
-          path, relativePath, name: basename(path), bucket, reloadScope: scriptScope(bucket), root: root.kind, sizeBytes: stat.size,
-        });
-      }
+  for (const bucket of buckets) {
+    const folder = `${root.folder}/${bucket}`;
+    if (!isWorkspaceDirectory(root.workspacePath, folder)) continue;
+    const paths = [...workspaceFiles(root.workspacePath, folder)].filter((path) => scriptExtension.test(path)).sort();
+    for (const relativePath of paths) {
+      const path = join(root.workspacePath, relativePath);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (stat?.isFile()) scripts.push({
+        path, relativePath, name: basename(path), bucket, reloadScope: scriptScope(bucket), root: root.kind, sizeBytes: stat.size,
+      });
     }
   }
   return scripts;
 }
 
 export function kubeJsSummary(workspace: WorkspaceConfig): KubeJsSummary {
-  const root = detectRoot(workspace);
-  const scripts = listScripts(root);
+  const roots = detectRoots(workspace);
+  const [root] = roots;
+  const scripts = roots.flatMap(listScripts);
   return { detected: !!root, rootPath: root ? join(root.workspacePath, root.folder) : null,
     rootKind: root?.kind ?? (workspace.packPath ? "pack" : "instance"), scripts, errors: logErrors(workspace.instancePath) };
 }
@@ -179,25 +191,26 @@ function validId(value: unknown): value is string {
 }
 
 export function findKubeJsReferences(workspace: WorkspaceConfig, id: string): KubeJsReference[] {
-  const root = detectRoot(workspace);
-  if (!root || !validId(id)) return [];
+  if (!validId(id)) return [];
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const token = "[\\w:./#-]";
   const pattern = new RegExp(`(["'])#?${escaped}\\1|(?<!${token})${escaped}(?!${token})`);
   const references: KubeJsReference[] = [];
-  const fileWorkspace = { ...workspace, packPath: root.workspacePath };
-  for (const { relativePath, bucket } of listScripts(root)) {
-    let content: string;
-    try {
-      ({ content } = readWorkspaceFile(fileWorkspace, relativePath));
-    } catch {
-      continue;
-    }
-    const lines = content.split(/\r\n|\n|\r/);
-    for (const [index, line] of lines.entries()) {
-      if (!pattern.test(line)) continue;
-      references.push({ relativePath, root: root.kind, bucket, line: index + 1, preview: line.trim().slice(0, 140) });
-      if (references.length === 50) return references;
+  for (const root of detectRoots(workspace)) {
+    const fileWorkspace = { ...workspace, packPath: root.workspacePath };
+    for (const { relativePath, bucket } of listScripts(root)) {
+      let content: string;
+      try {
+        ({ content } = readWorkspaceFile(fileWorkspace, relativePath));
+      } catch {
+        continue;
+      }
+      const lines = content.split(/\r\n|\n|\r/);
+      for (const [index, line] of lines.entries()) {
+        if (!pattern.test(line)) continue;
+        references.push({ relativePath, root: root.kind, bucket, line: index + 1, preview: line.trim().slice(0, 140) });
+        if (references.length === 50) return references;
+      }
     }
   }
   return references;
@@ -259,7 +272,7 @@ export function insertKubeJsSnippet(workspace: WorkspaceConfig, { action, id, ta
     default: throw new Error("Select a KubeJS action.");
   }
 
-  const root = writableRoot(workspace);
+  const root = writableRoot(workspace, action === "add_tooltip" ? "client_scripts" : "server_scripts");
   const handler = handlers[action];
   const relativePath = `${root.folder}/${handler.file}`;
   ensureDirectories(root.workspacePath, relativePath.slice(0, relativePath.lastIndexOf("/")));

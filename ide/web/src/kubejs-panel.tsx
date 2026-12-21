@@ -107,7 +107,8 @@ export function KubeJsSidebar({ summary, error, active, canCreate, open, onCreat
         {visible.map((script) => <button className="tree-entry" key={script.relativePath} title={script.relativePath}
           aria-current={active?.relativePath === script.relativePath && active.root === script.root ? "true" : undefined}
           onClick={() => open(script)}><Icon name="kubejs" />
-          <span className="kubejs-script-name">{script.relativePath.split(`/${bucket}/`)[1]}</span>
+          <span className="kubejs-script-name">{script.relativePath.slice(script.relativePath.indexOf(`/${bucket}/`) + bucket.length + 2)}</span>
+          {/^(?:\.pakku\/)?client-overrides\//.test(script.relativePath) && <small className="tree-count">client</small>}
           {errorCounts.has(script.relativePath) && <span className="kubejs-error-count"
             title="Script errors">{errorCounts.get(script.relativePath)}</span>}
         </button>)}

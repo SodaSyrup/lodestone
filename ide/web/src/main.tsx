@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  PROTOCOL_VERSION, RELOAD_SCOPES, type InspectorEvent, type InspectorStatus, type KubeJsInsertRequest, type KubeJsInsertResult, type KubeJsSummary, type Snapshot,
-  type CreateVersionRequest, type CreateVersionResult, type ReleaseVersionRequest, type ReleaseVersionResult, type SnapshotMetadata, type RegistryDetail, type ReloadScope, type WorkspaceConfig,
+  PROTOCOL_VERSION, RELOAD_SCOPES, type InspectorEvent, type InspectorStatus, type KubeJsInsertRequest, type KubeJsInsertResult, type KubeJsSummary, type Snapshot, type PackContentSummary,
+  type CreateVersionRequest, type CreateVersionResult, type ReleaseVersionRequest, type ReleaseVersionResult, type SnapshotMetadata, type RegistryDetail, type ReloadScope, type WorkspaceConfig, type WorkspaceConfigFile,
 } from "@lodestone/protocol";
 import { Compare, CompareSidebar, getJson, snapshotLabel, type Comparison } from "./compare";
 import { Inspector, JsonPane, Scope, VisualEditor, editorModes, type EditorMode } from "./editor";
@@ -17,6 +17,7 @@ import { WorkspaceDialog } from "./workspace";
 import { PrismDialog } from "./prism-panel";
 import { PakkuDialog, pakkuLoaderLabels, usePakku } from "./pakku-panel";
 import { errorScript, KubeJsErrors, KubeJsSidebar, type KubeJsFile } from "./kubejs-panel";
+import { ConfigsSidebar, ConfigSpecView } from "./configs-panel";
 import { itemRuleLists, ObliteratorSidebar, useObliterator, type OpenObliterator } from "./obliterator";
 import { WorkspaceFile } from "./workspace-file";
 import { Overlay } from "./overlay";
@@ -41,7 +42,7 @@ type Panel = "pending" | "overlay" | "git" | "output" | "problems";
 const fileKey = "workspace-file";
 const sidebarLabels = {
   explorer: "Explorer", search: "Search", compare: "Compare Versions", git: "Source Control",
-  mods: "Mods", progression: "Progression", world: "World & Data", kubejs: "KubeJS", obliterator: "Item Obliterator",
+  mods: "Mods", progression: "Progression", world: "World & Data", kubejs: "KubeJS", configs: "Configs", obliterator: "Item Obliterator",
 } as const;
 type SidebarView = keyof typeof sidebarLabels;
 type DocumentTab = { key: string; label: string } & (
@@ -49,6 +50,7 @@ type DocumentTab = { key: string; label: string } & (
   | { kind: "git"; selection: GitSelection }
   | { kind: "mods"; id: string }
   | { kind: "progression" }
+  | { kind: "configs"; modId: string }
   | { kind: "world"; selection: WorldSelection }
 );
 
@@ -92,9 +94,16 @@ function App() {
   const [documentKey, setDocumentKey] = useState<string>();
   const [workspaceRevision, setWorkspaceRevision] = useState(Date.now);
   const [workspaceConfig, setWorkspaceConfig] = useState<WorkspaceConfig>();
+  const [packContent, setPackContent] = useState<PackContentSummary>();
+  const [packContentError, setPackContentError] = useState("");
   const git = useGit(workspaceRevision);
   const obliterator = useObliterator(workspaceRevision, revision);
   const obliteratorConfig = obliterator.summary?.config;
+  const [hideObliteratedPreference, setHideObliterated] = useState<boolean>();
+  const hideObliterated = hideObliteratedPreference ??
+    (obliterator.summary?.detected === true && !!obliteratorConfig?.blacklisted_items.length);
+  const obliteratorFilter = { hideObliterated, obliteratorConfig };
+  const toggleObliterated = () => setHideObliterated(!hideObliterated);
   const obliteratorCount = obliteratorConfig
     ? itemRuleLists.reduce((count, [list]) => count + obliteratorConfig[list].length, obliteratorConfig.blacklisted_nbt.length)
     : 0;
@@ -139,6 +148,24 @@ function App() {
   const orphanCount = mods.entries?.filter(({ isOrphanLibrary }) => isOrphanLibrary).length ?? 0;
   const modAlertCount = modUpdateCount + orphanCount;
 
+  const [configFiles, setConfigFiles] = useState<WorkspaceConfigFile[]>([]);
+  const [configsError, setConfigsError] = useState("");
+  const needsConfigFiles = sidebarView === "configs" || editor?.kind === "configs";
+  useEffect(() => {
+    setConfigFiles([]);
+    setConfigsError("");
+  }, [workspaceRevision]);
+  useEffect(() => {
+    if (!needsConfigFiles) return;
+    const controller = new AbortController();
+    setConfigsError("");
+    void getJson<{ files: WorkspaceConfigFile[] }>("/api/configs/files", controller.signal)
+      .then(({ files }) => { if (!controller.signal.aborted) setConfigFiles(files); })
+      .catch((error: Error) => { if (!controller.signal.aborted) setConfigsError(error.message); });
+    return () => controller.abort();
+  }, [needsConfigFiles, workspaceRevision, revision]);
+  const openConfigFile = (config: WorkspaceConfigFile) => void openFile(config.relativePath, false, config.rootKind);
+
   const [kubeJs, setKubeJs] = useState<KubeJsSummary>();
   const [kubeJsError, setKubeJsError] = useState("");
   const [kubeJsRevision, setKubeJsRevision] = useState(0);
@@ -180,6 +207,18 @@ function App() {
       if (!controller.signal.aborted) setWorkspaceConfig(config);
     }).catch(() => {
       if (!controller.signal.aborted) setWorkspaceConfig(undefined);
+    });
+    return () => controller.abort();
+  }, [workspaceRevision]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setPackContent(undefined);
+    setPackContentError("");
+    void getJson<PackContentSummary>("/api/pack/content", controller.signal).then((content) => {
+      if (!controller.signal.aborted) setPackContent(content);
+    }).catch(() => {
+      if (!controller.signal.aborted) setPackContentError("Could not load pack content.");
     });
     return () => controller.abort();
   }, [workspaceRevision]);
@@ -677,11 +716,11 @@ function App() {
       <aside className="left-sidebar" aria-label={sidebarLabels[sidebarView]} hidden={!sidebarOpen}>
         <div className="sidebar-heading">{sidebarLabels[sidebarView]}</div>
         <div className="sidebar-view" hidden={sidebarView !== "explorer"}>
-          <Explorer obliterator={obliterator} snapshot={snapshot} active={selected} catalog={catalog} select={select}
+          <Explorer {...obliteratorFilter} stackGroups={packContent?.stackGroups} toggleObliterated={toggleObliterated} snapshot={snapshot} active={selected} catalog={catalog} select={select}
             loading={!!activeId && !snapshotError} error={snapshotError || statusError} />
         </div>
         {visitedViews.includes("search") && <div className="sidebar-view" hidden={sidebarView !== "search"}>
-          <SearchPane key={activeId} activeId={activeId} revision={revision} catalog={catalog} select={select}
+          <SearchPane {...obliteratorFilter} key={activeId} activeId={activeId} revision={revision} catalog={catalog} select={select}
             visible={sidebarOpen && sidebarView === "search"} />
         </div>}
         {visitedViews.includes("compare") && <div className="sidebar-view" hidden={sidebarView !== "compare"}>
@@ -713,13 +752,19 @@ function App() {
               openKubeJsFile(created);
             }} />
         </div>}
+        {visitedViews.includes("configs") && <div className="sidebar-view" hidden={sidebarView !== "configs"}>
+          <ConfigsSidebar key={workspaceRevision} files={configFiles} snapshot={snapshot} error={configsError}
+            active={fileActive ? configFiles.find((config) => config.relativePath === file?.path && config.rootKind === file.rootKind) : undefined}
+            openFile={openConfigFile} openMod={(modId, label) =>
+              openDocument({ key: JSON.stringify(["configs", modId]), kind: "configs", modId, label })} />
+        </div>}
         {visitedViews.includes("obliterator") && <div className="sidebar-view" hidden={sidebarView !== "obliterator"}>
           <ObliteratorSidebar key={workspaceRevision} state={obliterator} catalog={catalog} select={select}
             open={openObliterator} canCreate={!!(packPath || instancePath)}
             canSync={!!(packPath && instancePath && packPath !== instancePath)} />
         </div>}
         {visitedViews.includes("world") && <div className="sidebar-view" hidden={sidebarView !== "world"}>
-          <WorldSidebar snapshot={snapshot} error={snapshotError || statusError} open={(selection) =>
+          <WorldSidebar snapshot={snapshot} packs={packContent?.packs} packError={packContentError} error={snapshotError || statusError} open={(selection) =>
             openDocument({ key: JSON.stringify(["world", selection.view, selection.kind, selection.id]),
               kind: "world", selection, label: selection.label })} />
         </div>}
@@ -774,8 +819,10 @@ function App() {
             role={mods.error ? "alert" : "status"}>{mods.error ?? (mods.entries ? "Mod not found in this snapshot." : "Loading mod…")}</p>}
         </div>}
         {editor?.kind === "world" && <WorldData key={editor.key} selection={editor.selection} snapshot={snapshot}
-          error={snapshotError || statusError} catalog={catalog} select={select} />}
-        {editor?.kind === "progression" && <Progression obliterator={obliterator} state={progression} catalog={catalog} select={select} />}
+          packs={packContent?.packs} packError={packContentError} error={snapshotError || statusError} catalog={catalog} select={select} />}
+        {editor?.kind === "configs" && <ConfigSpecView key={editor.key} modId={editor.modId} name={editor.label}
+          specs={snapshot?.configSpecs ?? []} files={configFiles} openFile={openConfigFile} />}
+        {editor?.kind === "progression" && <Progression hideObliterated={hideObliterated} toggleObliterated={toggleObliterated} obliterator={obliterator} state={progression} catalog={catalog} select={select} />}
         {editor?.kind === "compare" && <div className="compare-document">
           <Compare key={editor.key} {...editor.comparison} revision={revision}
             onSelect={(id, kind, entryId, registry) => void switchSnapshot(id, makeTab(kind, entryId, registry))} />
@@ -829,7 +876,7 @@ function App() {
     </footer>
     {notice && <div className="notice" role="status">{notice}<button className="icon-button" aria-label="Dismiss message"
       onClick={() => setNotice("")}><Icon name="close" /></button></div>}
-    {modal === "quick" && <QuickOpen close={() => setModal(undefined)} commands={commands}
+    {modal === "quick" && <QuickOpen {...obliteratorFilter} close={() => setModal(undefined)} commands={commands}
       activeId={activeId} revision={revision} catalog={catalog} select={select} />}
     {modal === "version" && <VersionDialog current={version} isRepo={git.status?.isRepo === true}
       hasManifest={pakku.summary?.hasManifest === true} close={() => setModal(undefined)}

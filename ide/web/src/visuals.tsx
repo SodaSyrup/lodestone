@@ -124,6 +124,50 @@ export function CopyKubeJs({ id, onKubeJsAction }: { id: string; onKubeJsAction?
   </div>;
 }
 
+const workstationItems: Record<string, string> = {
+  "minecraft:stonecutting": "minecraft:stonecutter",
+  "sawmill:woodcutting": "sawmill:sawmill",
+  "meadow:woodcutting": "meadow:woodcutter",
+  "create:cutting": "create:mechanical_saw",
+  "create:mixing": "create:mechanical_mixer",
+  "create:pressing": "create:mechanical_press",
+  "create:deploying": "create:deployer",
+  "create:milling": "create:millstone",
+  "create:crushing": "create:crushing_wheel",
+  "create:filling": "create:spout",
+  "create:splashing": "create:encased_fan",
+  "create:haunting": "create:encased_fan",
+  "create:mechanical_crafting": "create:mechanical_crafter",
+  "create:sequenced_assembly": "create:precision_mechanism",
+  "create:item_application": "create:brass_casing",
+  "farmersdelight:cooking": "farmersdelight:cooking_pot",
+  "farmersdelight:cutting": "farmersdelight:cutting_board",
+  "overgeared:forging": "overgeared:smithing_hammer",
+  "overgeared:casting": "overgeared:casting_furnace",
+  "farm_and_charm:stove": "farm_and_charm:stove",
+  "farm_and_charm:pot_cooking": "farm_and_charm:cooking_pot",
+  "farm_and_charm:mincer": "farm_and_charm:mincer",
+  "farm_and_charm:cutting_board": "farm_and_charm:cutting_board",
+  "meadow:cooking": "meadow:cooking_pot",
+  "vinery:wine_fermentation": "vinery:fermentation_barrel",
+  "bountifulfares:milling_recipe": "bountifulfares:gristmill",
+};
+
+const cutterLabels: Record<string, string> = {
+  "minecraft:stonecutting": "Stonecutter",
+  "sawmill:woodcutting": "Sawmill",
+  "meadow:woodcutting": "Woodcutter",
+};
+const workstationNamespaces: Record<string, string> = {
+  farmersdelight: "Farmer's Delight",
+  farm_and_charm: "Farm & Charm",
+  bountifulfares: "Bountiful Fares",
+};
+
+function workstationWords(text: string) {
+  return text.replaceAll("_", " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+}
+
 export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact, showCopy = true, onKubeJsAction }: {
   recipe: RecipeEntry;
   catalog: VisualCatalog;
@@ -136,18 +180,28 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
 }) {
   const revision = useContext(AssetRevision);
   const type = recipe.type.split(":").at(-1) ?? recipe.type;
-  const crafting = type === "crafting" || type.startsWith("crafting_");
-  const furnace = ["smelting", "blasting", "smoking", "campfire_cooking"].includes(type);
+  const namespace = recipe.type.includes(":") ? recipe.type.split(":")[0] : "minecraft";
+  const vanilla = namespace === "minecraft";
+  const crafting = vanilla && (type === "crafting" || type.startsWith("crafting_"));
+  const furnace = vanilla && ["smelting", "blasting", "smoking", "campfire_cooking"].includes(type);
   const defaultCookingTime = type === "campfire_cooking" ? 600 : type === "smelting" ? 200 : 100;
   const cookingTime = recipe.cookingTime ?? defaultCookingTime;
   const cookingSeconds = cookingTime / 20;
   const experience = recipe.experience ?? 0;
-  const smithing = type.startsWith("smithing");
+  const smithing = vanilla && type.startsWith("smithing");
   const station = type === "blasting" ? "blast_furnace" : type === "smoking" ? "smoker" : "furnace";
   const container = crafting ? "crafting_table" : furnace ? station : smithing ? "smithing" : undefined;
   const width = recipe.width ?? 3;
   const height = recipe.height ?? 3;
   const layout = recipe.grid ?? recipe.ingredients;
+  const cutter = cutterLabels[recipe.type];
+  const mechanical = recipe.type === "create:mechanical_crafting";
+  const workstation = catalog.items.get(workstationItems[recipe.type]);
+  const workstationLabel = cutter ?? (mechanical ? "Mechanical Crafter" :
+    `${workstationNamespaces[namespace] ?? workstationWords(namespace)} · ${workstationWords(type)}`);
+  const columns = Math.max(1, recipe.width ?? (recipe.height
+    ? Math.ceil(layout.length / recipe.height) : Math.ceil(Math.sqrt(layout.length))));
+  const inputs = cutter ? [recipe.ingredients[0] ?? layout.find(Boolean)] : layout;
   const cells = Array.from({ length: 9 }, (_, index) => {
     const row = Math.floor(index / 3);
     const column = index % 3;
@@ -161,7 +215,7 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
     <div className="recipe-heading">
       <div>
         {onOpen ? <button className="recipe-link" onClick={onOpen}>{recipe.id}</button> : <strong>{heading ?? recipe.id}</strong>}
-        <small>{type.replaceAll("_", " ")}</small>
+        {container && <small>{type.replaceAll("_", " ")}</small>}
         {furnace && <small className="recipe-processing-time">
           {cookingSeconds.toFixed(1)}s · {cookingTime}t{experience > 0 && ` · ${experience} XP`}
         </small>}
@@ -187,10 +241,16 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
       </div>
       {furnace && recipe.ingredients.length > 1 && <div className="slot-list">{slots(recipe.ingredients.slice(1))}</div>}
     </> : <div className="workstation-layout">
-      <div className="workstation-grid">{slots(layout.length ? layout : [null])}</div>
-      <div className="workstation-result">
-        <code className="workstation-badge">{recipe.type}</code>
-        <FurnaceSprite station="furnace" sprite="burn_progress" revision={revision} />
+      <div className="workstation-badge">
+        {workstation && <span className="mini-slot"><Slot item={workstation} catalog={catalog} decorative /></span>}
+        {workstationLabel}
+      </div>
+      <div className="workstation-flow">
+        <div className={mechanical ? "workstation-grid mechanical-grid" : "workstation-grid"}
+          style={mechanical ? { gridTemplateColumns: `repeat(${columns}, var(--slot))` } : undefined}>
+          {slots(inputs.length ? inputs : [null])}
+        </div>
+        <span className="workstation-arrow" aria-hidden="true">→</span>
         {result}
       </div>
     </div>}

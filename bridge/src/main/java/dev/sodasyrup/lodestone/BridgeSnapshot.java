@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.mojang.serialization.Encoder;
 import com.mojang.serialization.JsonOps;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -14,11 +15,15 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.npc.VillagerTrades;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item.TooltipContext;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.ShapedRecipe;
+import net.minecraft.world.item.crafting.SmithingRecipe;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.storage.loot.LootTable;
@@ -42,6 +47,7 @@ record BridgeSnapshot(BridgeSnapshot.Metadata metadata, List<BridgeSnapshot.Item
                       List<BridgeSnapshot.Entity> entities, List<BridgeSnapshot.Loot> lootTables,
                       List<BridgeSnapshot.VillagerTrade> villagerTrades, BridgeSnapshot.Worldgen worldgen) {
     private static final Set<String> INGREDIENT_FIELDS = Set.of("ingredient", "ingredients", "input", "inputs");
+    private static final List<String> SMITHING_FIELDS = List.of("template", "base", "addition");
     private static final Set<String> RESULT_FIELDS = Set.of("result", "results", "output", "outputs");
 
     interface Entry {
@@ -51,7 +57,7 @@ record BridgeSnapshot(BridgeSnapshot.Metadata metadata, List<BridgeSnapshot.Item
     record Metadata(String id, int protocolVersion, String capturedAt, String minecraftVersion, String loader) {
     }
 
-    record Item(String id, String name, int maxStackSize, String modId) implements Entry {
+    record Item(String id, String name, int maxStackSize, String modId, List<String> tooltip) implements Entry {
     }
 
     record Tag(String id, String registry, List<String> entries) implements Entry {
@@ -88,14 +94,44 @@ record BridgeSnapshot(BridgeSnapshot.Metadata metadata, List<BridgeSnapshot.Item
                     List<String> dimensions) {
     }
 
-    static BridgeSnapshot capture(String loader, MinecraftServer server, boolean localized) {
-        var items = BuiltInRegistries.ITEM.entrySet().stream().map(entry -> {
+    static List<Item> captureClientItems() {
+        var client = Minecraft.getInstance();
+        var level = client.level;
+        var context = level == null ? null : TooltipContext.of(level);
+        return captureItems(true, context, client.player);
+    }
+
+    private static List<Item> captureItems(boolean localized, TooltipContext context,
+                                           Player player) {
+        return BuiltInRegistries.ITEM.entrySet().stream().map(entry -> {
             var id = entry.getKey().location();
             var stack = entry.getValue().getDefaultInstance();
             String name = localized ? stack.getHoverName().getString() : entry.getValue().getDescriptionId();
-            return new Item(id.toString(), name, stack.getMaxStackSize(), id.getNamespace());
+            var tooltip = context == null ? null : tooltip(stack, context, player);
+            return new Item(id.toString(), name, stack.getMaxStackSize(), id.getNamespace(), tooltip);
         }).sorted(Comparator.comparing(Item::id)).toList();
+    }
 
+    private static List<String> tooltip(ItemStack stack, TooltipContext context,
+                                        Player player) {
+        try {
+            var lines = stack.getTooltipLines(context, player, TooltipFlag.Default.NORMAL);
+            var text = new ArrayList<String>();
+            for (int i = 1; i < lines.size() && i <= 12; i++) {
+                text.add(lines.get(i).getString().trim());
+            }
+            while (!text.isEmpty() && text.getLast().isBlank()) {
+                text.removeLast();
+            }
+            return text.isEmpty() ? null : text;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static BridgeSnapshot capture(String loader, MinecraftServer server, List<Item> clientItems) {
+        boolean localized = clientItems != null;
+        var items = localized ? clientItems : captureItems(false, null, null);
         List<Tag> tags = new ArrayList<>();
         List<Recipe> recipes = new ArrayList<>();
         if (server == null) {
@@ -296,8 +332,14 @@ record BridgeSnapshot(BridgeSnapshot.Metadata metadata, List<BridgeSnapshot.Item
         if (ingredients.isEmpty() || result.isEmpty()) {
             var encoded = encode(net.minecraft.world.item.crafting.Recipe.CODEC, ops, recipe);
             if (encoded != null && ingredients.isEmpty()) {
-                ingredients = fields(encoded, INGREDIENT_FIELDS)
-                        .flatMap(BridgeSnapshot::encodedIngredients).toList();
+                if (recipe instanceof SmithingRecipe && encoded.isJsonObject()) {
+                    var object = encoded.getAsJsonObject();
+                    ingredients = SMITHING_FIELDS.stream().map(object::get).filter(Objects::nonNull)
+                            .flatMap(slot -> encodedIngredients(slot).limit(1)).toList();
+                } else {
+                    ingredients = fields(encoded, INGREDIENT_FIELDS)
+                            .flatMap(BridgeSnapshot::encodedIngredients).toList();
+                }
             }
             if (encoded != null && result.isEmpty()) {
                 output = fields(encoded, RESULT_FIELDS).flatMap(BridgeSnapshot::encodedResults)

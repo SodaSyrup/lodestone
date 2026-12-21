@@ -814,7 +814,8 @@ function EquipmentCard({ tier, names, catalog, state, jump, compact, obliterator
   </article>;
 }
 
-function ProgressionStages({ state, catalog, jump, obliterator }: {
+function ProgressionStages({ state, catalog, jump, obliterator, hiddenTiers }: {
+  hiddenTiers: Set<string>;
   obliterator: ObliteratorState;
   state: ProgressionState;
   catalog: VisualCatalog;
@@ -830,9 +831,9 @@ function ProgressionStages({ state, catalog, jump, obliterator }: {
   const names = new Map(equipment.tiers.map((tier) => [tier.id, tier.name]));
   const stations = new Map(overview?.nodes.map(({ item, workstation }) => [item.id, workstation]));
   return <div className={board ? "stage-board" : "equipment-ladder"}>
-    {!board && !equipment.tiers.length && <p>No tools or armor tiers found.</p>}
+    {!board && equipment.tiers.every((tier) => hiddenTiers.has(tier.id)) && <p>No tools or armor tiers found.</p>}
     {equipment.stages.map((stage) => {
-      const tiers = equipment.tiers.filter((tier) => tier.stage === stage);
+      const tiers = equipment.tiers.filter((tier) => tier.stage === stage && !hiddenTiers.has(tier.id));
       const milestones = overview?.milestones.filter((entry) => milestoneStage(entry) === stage) ?? [];
       if (!board && !tiers.length) return null;
       const cards = tiers.map((tier) => <EquipmentCard key={tier.id} tier={tier} names={names} catalog={catalog}
@@ -873,10 +874,17 @@ function ProgressionStages({ state, catalog, jump, obliterator }: {
   </div>;
 }
 
-export function Progression({ state, catalog, select, obliterator }: {
+export function Progression({ state, catalog, select, obliterator, hideObliterated, toggleObliterated }: {
+  hideObliterated: boolean; toggleObliterated: () => void;
   state: ProgressionState; catalog: VisualCatalog; select: SelectEntry; obliterator: ObliteratorState;
 }) {
   const [editItem, setEditItem] = useState<string>();
+  const obliteratedTiers = new Set(state.equipment.data?.tiers.filter((tier) => {
+    const ids = [...Object.values(tier.tools), ...Object.values(tier.armor)].filter(Boolean);
+    return ids.length > 0 && ids.every((id) =>
+      matchObliteratorItem(id, obliterator.summary?.config).blacklisted.length > 0);
+  }).map(({ id }) => id));
+  const hiddenTiers = state.mode === "Tools & Armor" && hideObliterated ? obliteratedTiers : new Set<string>();
   const graph = state.data;
   const item = state.focus ? catalog.items.get(state.focus) ?? graph?.nodes.find((node) => node.item.id === graph.focus)?.item : undefined;
   const milestones = new Map(state.overview.data?.milestones.map((entry) => [entry.itemId, entry]));
@@ -894,9 +902,13 @@ export function Progression({ state, catalog, select, obliterator }: {
         {progressionModes.map((mode) => <button key={mode} type="button" aria-pressed={state.mode === mode}
           onClick={() => state.setMode(mode)}>{mode}</button>)}
       </div>
+      {state.mode === "Tools & Armor" &&
+        <button className="obliterator-filter" aria-pressed={hideObliterated} onClick={toggleObliterated}>
+          Hide Obliterated{hiddenTiers.size > 0 && ` (${hiddenTiers.size})`}
+        </button>}
     </div>
     {state.saveError && <p className="graph-message pack-error" role="alert">{state.saveError}</p>}
-    {state.mode !== "Crafting Tree" ? <ProgressionStages state={state} catalog={catalog} jump={jump} obliterator={obliterator} /> : <>
+    {state.mode !== "Crafting Tree" ? <ProgressionStages state={state} catalog={catalog} jump={jump} obliterator={obliterator} hiddenTiers={hiddenTiers} /> : <>
       <header className="progression-toolbar">
         <div className="progression-title">
           {item && <ProgressionIcon item={item} />}

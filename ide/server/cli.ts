@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import type { CliActionResult, WorkspaceConfig } from "@lodestone/protocol";
-import { detectPrismExecutable, findPrismInstance, prismFlatpakCommand, prismFlatpakId } from "./prism";
+import { detectPrismExecutable, findPrismInstance, installBridgeToInstance, prismFlatpakCommand, prismFlatpakId } from "./prism";
 
 const pakkuActions = {
   add: { command: "add", option: /^(?:-D|--no-deps|--type=(?:mod|resourcepack|datapack|shaderpack))$/, projects: true },
@@ -96,6 +96,10 @@ export async function launchPrism(workspace: WorkspaceConfig, body: Record<strin
   }
   const executable = workspace.prismExecutable ?? await detectPrismExecutable();
   if (!executable) throw new Error("Install Prism Launcher or set its executable in Prism Manager.");
+  if (instance.bridgeInstalled && instance.bridgeOutdated) {
+    installBridgeToInstance(root, instance.id);
+    output("Updated lodestone_bridge JAR before launch.", "stdout");
+  }
   const command = executable === prismFlatpakCommand ? ["flatpak", "run", prismFlatpakId] : [executable];
   const args = [...command, "--dir", root, "--launch", instance.id];
   if (world) args.push("--world", world);

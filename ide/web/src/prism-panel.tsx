@@ -317,7 +317,9 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
                   <span className="change-badge">{name ?? "Ungrouped"}</span>
                   {linked && <span className="change-badge added">Linked</span>}
                   {linked && live && <span className="change-badge added">Bridge Active</span>}
-                  {item.bridgeInstalled && <span className="change-badge">Bridge Installed</span>}
+                  {item.bridgeInstalled && <span className={item.bridgeOutdated ? "change-badge bridge-outdated" : "change-badge"}>
+                    {item.bridgeOutdated ? "Bridge Outdated" : "Bridge Installed"}
+                  </span>}
                 </div>
                 <div className="prism-actions">
                   <button disabled={busy || linked} onClick={() => void run(async () => {
@@ -328,13 +330,14 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
                   <button disabled={busy} onClick={() => void run(async () => {
                     onCommand();
                     await launchPrismInstance(item.id);
+                    if (item.bridgeOutdated) await refresh();
                     setMessage("Prism launch requested.");
                   })}>Launch</button>
                   <button disabled={busy || !item.loader} onClick={() => void run(async () => {
                     await installPrismBridge(item.id);
                     await refresh();
                     setMessage(`Bridge installed in ${item.name}.`);
-                  })}>Install Bridge</button>
+                  })}>{item.bridgeOutdated ? "Update Bridge" : "Install Bridge"}</button>
                   {pakku?.detected && <button disabled={busy} onClick={() => void run(async () => {
                     onCommand();
                     close();
@@ -350,6 +353,7 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
                   void run(async () => {
                     onCommand();
                     await launchPrismInstance(item.id, world, true);
+                    if (item.bridgeOutdated) await refresh();
                     setMessage(`Requested background launch of "${world}".`);
                   });
                 }}>
