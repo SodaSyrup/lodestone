@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { CliActionResult, InspectorStatus, PakkuSummary, PrismGroupSummary, PrismInstance, WorkspaceConfig } from "@lodestone/protocol";
+import type { AssetSetupStatus, CliActionResult, InspectorStatus, PakkuSummary, PrismGroupSummary, PrismInstance, WorkspaceConfig } from "@lodestone/protocol";
 import { getJson } from "./compare";
 import { postJson } from "./api";
 
@@ -13,6 +13,7 @@ export function WorkspaceDialog({ close, onConnect, onSave, onCommand }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [config, setConfig] = useState<WorkspaceConfig>();
+  const [jarPath, setJarPath] = useState("");
   const [prism, setPrism] = useState<PrismList>();
   const [pakku, setPakku] = useState<PakkuSummary>();
   const [group, setGroup] = useState("");
@@ -25,7 +26,7 @@ export function WorkspaceDialog({ close, onConnect, onSave, onCommand }: {
     dialog.current?.showModal();
     const controller = new AbortController();
     const report = (error: Error) => { if (!controller.signal.aborted) setError(error.message); };
-    void getJson<WorkspaceConfig>("/api/workspace", controller.signal).then(setConfig).catch(report);
+    void getJson<WorkspaceConfig>("/api/workspace", controller.signal).then((next) => { setConfig(next); setJarPath(next.minecraftJarPath ?? ""); }).catch(report);
     void getJson<PrismList>("/api/prism/instances", controller.signal).then(setPrism).catch(report);
     void getJson<PakkuSummary>("/api/pakku", controller.signal).then(setPakku).catch(report);
     return () => controller.abort();
@@ -91,6 +92,22 @@ export function WorkspaceDialog({ close, onConnect, onSave, onCommand }: {
               setMessage("Copied " + result.copied + " override files.");
             })}>Sync Overrides</button>}
         </div>
+      </section>
+      <section className="workspace-fields">
+        <h3>Minecraft client JAR</h3>
+        <form className="workspace-fields" onSubmit={(event) => {
+          event.preventDefault();
+          void run(async () => {
+            const status = await postJson<AssetSetupStatus>("/api/assets/jar", { minecraftJarPath: jarPath });
+            setConfig((current) => current && { ...current, minecraftJarPath: status.minecraftJarPath });
+            setJarPath(status.minecraftJarPath ?? "");
+            onSave();
+            setMessage("Client JAR saved.");
+          });
+        }}>
+          <label>Client JAR path<input value={jarPath} onChange={(event) => setJarPath(event.target.value)} required /></label>
+          <div className="pack-actions"><button disabled={!jarPath.trim()}>Use Client JAR</button></div>
+        </form>
       </section>
       <section>
         <h3>Pakku</h3>
@@ -158,7 +175,7 @@ export function WorkspaceDialog({ close, onConnect, onSave, onCommand }: {
             <option value="new">New group</option>
           </select></label>
           {group === "new" && <label>New group name<input name="newGroup" maxLength={80} required /></label>}
-          <button>Create and select</button>
+          <button className="primary-button">Create and select</button>
         </form>}
       </section>
     </fieldset>}

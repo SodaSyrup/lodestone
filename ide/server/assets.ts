@@ -1,0 +1,253 @@
+import { closeSync, openSync, readFileSync, readdirSync, readSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { inflateRawSync } from "node:zlib";
+import type { AssetSetupStatus, DetectedMinecraftJar, WorkspaceConfig } from "@lodestone/protocol";
+import { object, string } from "./local-json";
+
+type ZipEntry = { offset: number; packed: number; size: number; method: number };
+type AssetSource = (path: string) => Buffer | undefined;
+const archives = new Map<string, { stamp: string; entries?: Map<string, ZipEntry>; client?: boolean }>();
+const maxAssetSize = 32 * 1024 * 1024;
+
+function readBytes(fd: number, position: number, length: number) {
+  const bytes = Buffer.alloc(length);
+  for (let offset = 0; offset < length;) {
+    const read = readSync(fd, bytes, offset, length - offset, position + offset);
+    if (!read) throw new Error("Unexpected end of ZIP file.");
+    offset += read;
+  }
+  return bytes;
+}
+
+function readZipIndex(path: string, size: number) {
+  const fd = openSync(path, "r");
+  try {
+    const start = Math.max(0, size - 65_557);
+    const tail = readBytes(fd, start, size - start);
+    for (let end = tail.length - 22; end >= 0; end--) {
+      if (tail.readUInt32LE(end) !== 0x06054b50 || end + 22 + tail.readUInt16LE(end + 20) !== tail.length) continue;
+      const length = tail.readUInt32LE(end + 12);
+      const offset = tail.readUInt32LE(end + 16);
+      const count = tail.readUInt16LE(end + 10);
+      if (tail.readUInt32LE(end + 4) || tail.readUInt16LE(end + 8) !== count ||
+          length > maxAssetSize || offset + length > start + end) break;
+      const directory = readBytes(fd, offset, length);
+      const entries = new Map<string, ZipEntry>();
+      let entry = 0;
+      for (let index = 0; index < count; index++) {
+        if (entry + 46 > length || directory.readUInt32LE(entry) !== 0x02014b50) throw new Error("Invalid ZIP directory.");
+        const nameEnd = entry + 46 + directory.readUInt16LE(entry + 28);
+        const next = nameEnd + directory.readUInt16LE(entry + 30) + directory.readUInt16LE(entry + 32);
+        if (next > length) throw new Error("Invalid ZIP entry.");
+        const method = directory.readUInt16LE(entry + 10);
+        const name = directory.toString("utf8", entry + 46, nameEnd);
+        const localOffset = directory.readUInt32LE(entry + 42);
+        if ((name.startsWith("assets/") || name === "version.json") && !name.endsWith("/") &&
+            !(directory.readUInt16LE(entry + 8) & 1) &&
+            (method === 0 || method === 8) && localOffset + 30 <= offset) {
+          entries.set(name, { method, offset: localOffset, packed: directory.readUInt32LE(entry + 20), size: directory.readUInt32LE(entry + 24) });
+        }
+        entry = next;
+      }
+      return entries;
+    }
+    throw new Error("Invalid ZIP directory.");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function archive(path: string) {
+  try {
+    const stat = statSync(path);
+    if (!stat.isFile()) return;
+    const stamp = [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
+    const cached = archives.get(path);
+    if (cached?.stamp === stamp) return cached;
+    const next: { stamp: string; entries?: Map<string, ZipEntry>; client?: boolean } = { stamp };
+    try {
+      next.entries = readZipIndex(path, stat.size);
+      next.client = [...next.entries.keys()].some((name) => name.startsWith("assets/minecraft/textures/") && name.endsWith(".png"));
+    } catch {
+      // Invalid archives are cached until the file changes.
+    }
+    archives.set(path, next);
+    return next;
+  } catch {
+    archives.delete(path);
+  }
+}
+
+function zipSource(path: string): AssetSource {
+  const entries = archive(path)?.entries;
+  return (name) => {
+    const entry = entries?.get(name);
+    if (!entry || entry.packed > maxAssetSize || entry.size > maxAssetSize) return;
+    try {
+      const fd = openSync(path, "r");
+      try {
+        const header = readBytes(fd, entry.offset, 30);
+        if (header.readUInt32LE(0) !== 0x04034b50) return;
+        const data = readBytes(fd, entry.offset + 30 + header.readUInt16LE(26) + header.readUInt16LE(28), entry.packed);
+        const bytes = entry.method === 0 ? data : inflateRawSync(data, { maxOutputLength: maxAssetSize });
+        if (bytes.length === entry.size) return bytes;
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      // Continue with the next asset source if the archive cannot be read.
+    }
+  };
+}
+
+function children(path: string) {
+  try {
+    return readdirSync(path, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+}
+
+function json(bytes?: Buffer) {
+  try {
+    return bytes ? object(JSON.parse(bytes.toString("utf8"))) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function validateMinecraftJar(path: string): string | undefined {
+  if (!/\.jar$/i.test(path)) return "Select a file with the .jar extension.";
+  const zip = archive(path);
+  if (!zip) return "The client JAR file does not exist or cannot be read.";
+  if (!zip.entries) return "The client JAR is not a readable ZIP archive.";
+  if (!zip.client) return "The JAR has no Minecraft textures in assets/minecraft/textures/.";
+}
+
+export function detectMinecraftJars(prismRoot: string | null) {
+  const found = new Map<string, DetectedMinecraftJar>();
+  function scan(root: string, source: "prism" | "minecraft") {
+    for (const { name: version } of children(root)) {
+      const path = resolve(root, version, source === "prism" ? `minecraft-${version}-client.jar` : `${version}.jar`);
+      if (found.has(path) || !archive(path)) continue;
+      found.set(path, { path, version, source, valid: !validateMinecraftJar(path) });
+    }
+  }
+  for (const root of [prismRoot, join(homedir(), ".local/share/PrismLauncher"),
+    join(homedir(), ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher")]) {
+    if (root) scan(join(root, "libraries/com/mojang/minecraft"), "prism");
+  }
+  scan(join(homedir(), ".minecraft/versions"), "minecraft");
+  return [...found.values()].sort((a, b) => Number(b.version === "1.21.1") - Number(a.version === "1.21.1") ||
+    b.version.localeCompare(a.version, undefined, { numeric: true }));
+}
+
+export function assetSetupStatus({ minecraftJarPath, prismRoot }: WorkspaceConfig): AssetSetupStatus {
+  const detectedJars = detectMinecraftJars(prismRoot);
+  const error = minecraftJarPath ? validateMinecraftJar(minecraftJarPath) : undefined;
+  const valid = !!minecraftJarPath && !error;
+  let version = detectedJars.find(({ path }) => path === minecraftJarPath)?.version ?? null;
+  if (valid && minecraftJarPath && !version) {
+    const metadata = json(zipSource(minecraftJarPath)("version.json"));
+    version = string(metadata.id) ?? basename(minecraftJarPath, ".jar");
+    detectedJars.push({ path: minecraftJarPath, version, source: "custom", valid });
+  }
+  return { configured: !!minecraftJarPath, valid, minecraftJarPath, version, error, detectedJars };
+}
+
+function directorySource(root: string, stripAssets = false): AssetSource {
+  return (name) => {
+    try {
+      return readFileSync(join(root, stripAssets ? name.slice("assets/".length) : name));
+    } catch {
+      return undefined;
+    }
+  };
+}
+
+function* assetSources({ packPath, instancePath, minecraftJarPath }: WorkspaceConfig) {
+  for (const root of [packPath && join(packPath, "overrides"), instancePath]) {
+    if (!root) continue;
+    const packs = join(root, "resourcepacks");
+    yield directorySource(packs);
+    for (const entry of children(packs)) {
+      const path = join(packs, entry.name);
+      if (/\.(zip|jar)$/i.test(entry.name)) yield zipSource(path);
+      else if (entry.isDirectory() || entry.isSymbolicLink()) yield directorySource(path);
+    }
+    yield directorySource(join(root, "kubejs/assets"), true);
+  }
+  if (instancePath) {
+    const mods = join(instancePath, "mods");
+    for (const { name } of children(mods)) {
+      if (/\.jar$/i.test(name)) yield zipSource(join(mods, name));
+    }
+  }
+  if (minecraftJarPath) yield zipSource(minecraftJarPath);
+}
+
+function assetId(id: string, defaultNamespace = "minecraft") {
+  const parts = id.includes(":") ? id.split(":") : [defaultNamespace, id];
+  const [namespace, name] = parts;
+  if (parts.length !== 2 || !/^[a-z0-9_.-]+$/.test(namespace ?? "") || namespace === "." || namespace === ".." ||
+      !name || !name.split("/").every((part) => /^[a-z0-9_.-]+$/.test(part) && part !== "." && part !== "..")) return;
+  return { namespace, name };
+}
+
+function texturePath(id: string, defaultNamespace?: string) {
+  const asset = assetId(id, defaultNamespace);
+  if (asset) return `assets/${asset.namespace}/textures/${asset.name.replace(/\.png$/, "")}.png`;
+}
+
+export function resolveTexture(workspace: WorkspaceConfig, id: string) {
+  const path = texturePath(id);
+  if (!path) return;
+  for (const read of assetSources(workspace)) {
+    const bytes = read(path);
+    if (bytes) return bytes;
+  }
+}
+
+export function resolveIcon(workspace: WorkspaceConfig, id: string) {
+  const item = assetId(id);
+  if (!item) return;
+  const sources = [...assetSources(workspace)];
+  function lookup(path: string) {
+    for (const read of sources) {
+      const bytes = read(path);
+      if (bytes) return bytes;
+    }
+  }
+  for (const read of sources) {
+    for (const name of [`item/${item.name}`, `block/${item.name}`, ...["_front", "_side", "_top"].map((suffix) => `block/${item.name}${suffix}`)]) {
+      const bytes = read(texturePath(name, item.namespace)!);
+      if (bytes) return bytes;
+    }
+    let model = assetId(`item/${item.name}`, item.namespace);
+    const textures: Record<string, unknown> = {};
+    for (let depth = 0; model && depth <= 2; depth++) {
+      const path = `assets/${model.namespace}/models/${model.name}.json`;
+      const data = json(depth === 0 ? read(path) : lookup(path));
+      for (const [key, value] of Object.entries(object(data.textures))) {
+        if (!Object.hasOwn(textures, key)) {
+          const ref = string(value);
+          if (ref) textures[key] = ref.includes(":") || ref.startsWith("#") ? ref : `minecraft:${ref}`;
+        }
+      }
+      const parent = string(data.parent);
+      model = parent ? assetId(parent) : undefined;
+    }
+    for (const key of ["layer0", "all", "front", "side", "top"]) {
+      let ref = string(textures[key]);
+      const seen = new Set<string>();
+      while (ref?.startsWith("#") && !seen.has(ref)) {
+        seen.add(ref);
+        ref = string(textures[ref.slice(1)]);
+      }
+      const path = ref && texturePath(ref);
+      const bytes = path ? lookup(path) : undefined;
+      if (bytes) return bytes;
+    }
+  }
+}

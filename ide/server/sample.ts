@@ -45,8 +45,10 @@ const commonRecipes = [
   recipe("minecraft:birch_planks", "crafting_shapeless", ["minecraft:birch_log"], "minecraft:birch_planks", 4),
   crafting("minecraft:stick", "minecraft:stick", 4, [[planks], [planks]]),
   crafting("minecraft:crafting_table", "minecraft:crafting_table", 1, [[planks, planks], [planks, planks]]),
-  recipe("minecraft:copper_ingot", "smelting", ["minecraft:raw_copper"], copper),
-  recipe("minecraft:copper_ingot_from_blasting", "blasting", ["minecraft:raw_copper"], copper),
+  { ...recipe("minecraft:copper_ingot", "smelting", ["minecraft:raw_copper"], copper),
+    cookingTime: 200, experience: 0.7 },
+  { ...recipe("minecraft:copper_ingot_from_blasting", "blasting", ["minecraft:raw_copper"], copper),
+    cookingTime: 100, experience: 0.7 },
   recipe("minecraft:netherite_pickaxe_smithing", "smithing_transform", [
     "minecraft:netherite_upgrade_smithing_template", "minecraft:diamond_pickaxe", "minecraft:netherite_ingot",
   ], "minecraft:netherite_pickaxe"),
@@ -131,7 +133,8 @@ const working: Snapshot = {
   tags: [...commonTags, tag("c:circuit_boards", "kubejs:etched_board"),
     tag("kubejs:circuit_parts", redstone, "kubejs:etched_board", "minecraft:quartz")],
   recipes: [...commonRecipes,
-    recipe("kubejs:etched_board", "smelting", [copper], "kubejs:etched_board"),
+    { ...recipe("kubejs:etched_board", "smelting", [copper], "kubejs:etched_board"),
+      cookingTime: 200, experience: 0.1 },
     { ...recipe("kubejs:etched_board_pressing", "crafting_shapeless", [copper, "create:cogwheel"], "kubejs:etched_board"),
       type: "create:pressing" },
     crafting("kubejs:control_circuit", "kubejs:control_circuit", 2, [

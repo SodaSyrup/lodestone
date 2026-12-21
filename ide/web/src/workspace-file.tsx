@@ -37,7 +37,7 @@ export function WorkspaceFile({ path, content, root, canReload, onDirty }: {
     <div className="breadcrumb-bar">
       <code className="crumbs" title={path}>{path}</code>
       <span role="status">{message}</span>
-      <button disabled={busy || draft === original} onClick={() => void save(draft, false)}>Save</button>
+      <button className="primary-button" disabled={busy || draft === original} onClick={() => void save(draft, false)}>Save</button>
       {canReload && <button disabled={busy} onClick={() => void save(draft, true)}>Save and Reload</button>}
     </div>
     <Suspense fallback={<p role="status">Loading editor…</p>}>

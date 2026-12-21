@@ -1,12 +1,27 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   AmbientLight, BoxGeometry, CanvasTexture, DirectionalLight, Group, Mesh, MeshBasicMaterial,
-  MeshLambertMaterial, NearestFilter, PerspectiveCamera, PointLight, Scene, SRGBColorSpace, WebGLRenderer,
+  MeshLambertMaterial, NearestFilter, PerspectiveCamera, PointLight, Scene, SRGBColorSpace, TextureLoader, WebGLRenderer, type Texture,
 } from "three";
+import { AssetRevision } from "./visuals";
 
 const quarterTurn = Math.PI / 2;
 const initialOrbit = { pitch: 0.5, yaw: -0.65 };
 const faces = ["right", "left", "top", "bottom", "front", "back"] as const;
+
+function texturePaths(id: string, lit: boolean) {
+  const [namespace, name = namespace] = id.split(":");
+  const prefix = `${id.includes(":") ? namespace : "minecraft"}:block/${name}`;
+  return faces.map((face) => {
+    const horizontal = face === "top" || face === "bottom";
+    if (name === "furnace") {
+      if (face === "front") return `${prefix}_front${lit ? "_on" : ""}`;
+      return `${prefix}_${horizontal ? "top" : "side"}`;
+    }
+    if (horizontal && (name.endsWith("_log") || name.endsWith("_stem"))) return `${prefix}_top`;
+    return prefix;
+  });
+}
 
 function getAppearance(id: string) {
   if (id.includes("furnace")) return { color: "#777774", pattern: "furnace" };
@@ -120,13 +135,9 @@ function createPreview(host: HTMLDivElement) {
   resize.observe(host);
   return {
     canvas: renderer.domElement,
-    setTextures(canvases: HTMLCanvasElement[], lit: boolean) {
+    setTextures(textures: (Texture | null)[], lit: boolean) {
       materials.forEach((material, index) => {
-        material.map?.dispose();
-        const texture = new CanvasTexture(canvases[index]);
-        texture.magFilter = NearestFilter;
-        texture.minFilter = NearestFilter;
-        texture.colorSpace = SRGBColorSpace;
+        const texture = textures[index];
         material.map = texture;
         material.emissive.setHex(lit && faces[index] === "front" ? 0x9b4917 : 0x000000);
         material.emissiveMap = texture;
@@ -145,7 +156,7 @@ function createPreview(host: HTMLDivElement) {
     },
     dispose() {
       resize.disconnect();
-      materials.forEach((material) => { material.map?.dispose(); material.dispose(); });
+      materials.forEach((material) => material.dispose());
       geometry.dispose();
       waterMaterial.dispose();
       renderer.dispose();
@@ -164,8 +175,9 @@ export default function BlockViewer3D({ id, state }: { id: string; state: Record
   const lit = state.lit === "true";
   const open = state.open === "true";
   const powered = state.powered === "true";
-  const textures = useMemo(() => paintFaces(id, lit, open, powered), [id, lit, open, powered]);
-  const backgrounds = useMemo(() => textures.map((canvas) => `url(${canvas.toDataURL()})`), [textures]);
+  const paths = useMemo(() => texturePaths(id, lit), [id, lit]);
+  const revision = useContext(AssetRevision);
+  const [backgrounds, setBackgrounds] = useState<(string | undefined)[]>([]);
   const direction = facingAngles(state.facing);
   useEffect(() => {
     let next;
@@ -183,7 +195,64 @@ export default function BlockViewer3D({ id, state }: { id: string; state: Record
       next.dispose();
     };
   }, []);
-  useEffect(() => { preview?.setTextures(textures, lit); }, [preview, textures, lit]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const urls = new Set<string>();
+    const textures = new Set<Texture>();
+    const maps: (Texture | null)[] = faces.map(() => null);
+    const images: (string | undefined)[] = faces.map(() => undefined);
+    const loader = new TextureLoader();
+    let fallback: HTMLCanvasElement[] | undefined;
+    setBackgrounds(images);
+    preview?.setTextures(maps, lit);
+
+    function useTexture(texture: Texture) {
+      texture.magFilter = NearestFilter;
+      texture.minFilter = NearestFilter;
+      texture.colorSpace = SRGBColorSpace;
+      textures.add(texture);
+      return texture;
+    }
+
+    async function load(path: string) {
+      const response = await fetch(`/api/texture?${new URLSearchParams({ path, v: revision })}`, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      const indexes = paths.flatMap((candidate, index) => candidate === path ? [index] : []);
+      if (response.status === 404) {
+        fallback ??= paintFaces(id, lit, open, powered);
+        for (const index of indexes) {
+          images[index] = `url(${fallback[index].toDataURL()})`;
+          if (preview) maps[index] = useTexture(new CanvasTexture(fallback[index]));
+        }
+      } else if (response.ok) {
+        const blob = await response.blob();
+        if (controller.signal.aborted) return;
+        const url = URL.createObjectURL(blob);
+        urls.add(url);
+        const texture = preview ? await loader.loadAsync(url) : null;
+        if (controller.signal.aborted) {
+          texture?.dispose();
+          return;
+        }
+        if (texture) useTexture(texture);
+        for (const index of indexes) {
+          images[index] = `url(${url})`;
+          maps[index] = texture;
+        }
+      }
+      setBackgrounds([...images]);
+      preview?.setTextures(maps, lit);
+    }
+
+    for (const path of new Set(paths)) void load(path).catch(() => undefined);
+    return () => {
+      controller.abort();
+      textures.forEach((texture) => texture.dispose());
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [preview, paths, revision, id, lit, open, powered]);
   useEffect(() => { preview?.setPose(orbit, state); }, [preview, orbit, state]);
   useEffect(() => {
     if (!auto) return;

@@ -6,10 +6,11 @@ import {
 } from "@lodestone/protocol";
 import { Compare, getJson, snapshotLabel } from "./compare";
 import { Inspector, JsonPane, Scope, VisualEditor, editorModes, type EditorMode } from "./editor";
-import { LiveIcons, makeCatalog } from "./visuals";
+import { AssetRevision, makeCatalog } from "./visuals";
 import { Explorer, Icon, QuickOpen, SearchPane, entryKey, entryName, namespace, registryKinds, registryLabels, type ExplorerKind } from "./workbench";
 import { postJson } from "./api";
 import { ModsAudit, Progression } from "./pack-views";
+import { SetupGate } from "./setup-gate";
 import { WorkspaceDialog } from "./workspace";
 import { WorkspaceFile } from "./workspace-file";
 import { Overlay } from "./overlay";
@@ -79,7 +80,7 @@ function App() {
   const [fileDirty, setFileDirty] = useState(false);
   const fileRequest = useRef(0);
   const [tool, setTool] = useState<ToolView>();
-  const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  const [workspaceRevision, setWorkspaceRevision] = useState(Date.now);
   const [compareOpen, setCompareOpen] = useState(false);
   const [compareActive, setCompareActive] = useState(false);
   const [compareTitle, setCompareTitle] = useState("");
@@ -367,7 +368,7 @@ function App() {
     ...(entry && !fileActive && !compareActive && !tool ? editorModes.map((mode) => ({ name: `Show ${mode} Editor`, run: () => setMode(mode) })) : []),
   ];
 
-  return <LiveIcons.Provider value={live}><div className="workbench">
+  return <AssetRevision.Provider value={`${workspaceRevision}-${live}`}><div className="workbench">
     <header className="title-bar">
       <div className="brand"><Icon name="brand" /><strong>Lodestone</strong>{version && <code>{version}</code>}</div>
       <button className="command-button" onClick={() => setModal("quick")}><Icon name="search" />
@@ -511,7 +512,7 @@ function App() {
         log(describeEvent({ type: "status", payload: next }));
         setModal(undefined);
       }} />}
-  </div></LiveIcons.Provider>;
+  </div></AssetRevision.Provider>;
 }
 
 function EditorTab({ id, icon, label, title, active, focus, close }: {
@@ -605,10 +606,10 @@ function ActionDialog({ close, submit }: {
       {error && <p role="alert">{error}</p>}
       <div className="dialog-actions">
         <button type="button" onClick={close}>Cancel</button>
-        <button disabled={saving}>Freeze</button>
+        <button className="primary-button" disabled={saving}>Freeze</button>
       </div>
     </form>
   </dialog>;
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<SetupGate><App /></SetupGate>);

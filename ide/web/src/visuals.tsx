@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, type CSSProperties } from "react";
 import type { ItemEntry, RecipeEntry, RecipeIngredient, RegistryKind, Snapshot } from "@lodestone/protocol";
 
-export const LiveIcons = createContext(false);
+export const AssetRevision = createContext("0");
 
 export type SelectEntry = (kind: RegistryKind, id: string, registry?: string) => void;
 
@@ -32,16 +32,26 @@ function itemTitle(id: string) {
   return (id.split(":").at(-1) ?? id).split(/[_/]+/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
 }
 
-export function Slot({ ingredient, catalog, item, count, onSelect, decorative }: {
+function guiTexture(path: string, revision: string) {
+  return `/api/texture?${new URLSearchParams({ path: `minecraft:gui/${path}`, v: revision })}`;
+}
+
+export function Slot({ ingredient, catalog, item, count, onSelect, decorative, output, inContainer }: {
   ingredient?: RecipeIngredient | null;
   catalog: VisualCatalog;
   item?: ItemEntry;
   count?: number;
   decorative?: boolean;
+  output?: boolean;
+  inContainer?: boolean;
   onSelect?: SelectEntry;
 }) {
-  const live = useContext(LiveIcons);
-  if (!ingredient && !item) return <span className="slot empty-slot" aria-hidden="true" />;
+  const revision = useContext(AssetRevision);
+  const className = output ? "slot slot-output" : "slot";
+  const style = inContainer ? undefined : {
+    "--slot-texture": `url("${guiTexture("sprites/container/slot", revision)}")`,
+  } as CSSProperties;
+  if (!ingredient && !item) return <span className={`${className} empty-slot`} style={style} aria-hidden="true" />;
   const tagId = ingredient && "tag" in ingredient ? ingredient.tag : undefined;
   const itemId = ingredient && "item" in ingredient ? ingredient.item : item?.id;
   const id = tagId ?? itemId!;
@@ -52,12 +62,13 @@ export function Slot({ ingredient, catalog, item, count, onSelect, decorative }:
   const badge = <span aria-hidden="true" className={`pixel-badge ${tagId ? "tag-badge" : ""}`}
     style={{ "--hue": colorFor(`${namespace}/${id}`) } as CSSProperties}>{tagId ? "#" : title.charAt(0)}</span>;
   const children = <>
-    {live && !tagId && itemId ? <BridgeIcon key={itemId} id={itemId} fallback={badge} /> : badge}
+    {!tagId && itemId ? <ItemIcon key={`${itemId}:${revision}`} id={itemId} revision={revision}
+      fallback={itemId.startsWith("minecraft:") ? null : badge} /> : badge}
     {count !== undefined && count > 1 && <span className="slot-count">{count}</span>}
     <span className="item-tooltip" role="tooltip">
       <strong>{tagId ? `#${title}` : title}</strong>
       <code>{tagId ? "#" : ""}{id}</code>
-      <span>{namespace}</span>
+      <span className="item-namespace">{namespace}</span>
       {entry && <span>Max stack size {entry.maxStackSize}</span>}
       {entry?.tooltip?.map((line, index) => <span className="lore" key={index}>{line}</span>)}
       {members?.slice(0, 6).map((member) => <code key={member}>{tagId ? "" : "#"}{member}</code>)}
@@ -66,14 +77,24 @@ export function Slot({ ingredient, catalog, item, count, onSelect, decorative }:
   </>;
   const label = `${tagId ? "Tag " : ""}${title}, ${id}`;
   return onSelect
-    ? <button type="button" className="slot" aria-label={label} onClick={() => onSelect(tagId ? "tags" : "items", id, tagId ? "minecraft:item" : undefined)}>{children}</button>
-    : <span className="slot" tabIndex={decorative ? undefined : 0} aria-label={label}>{children}</span>;
+    ? <button type="button" className={className} style={style} aria-label={label} onClick={() => onSelect(tagId ? "tags" : "items", id, tagId ? "minecraft:item" : undefined)}>{children}</button>
+    : <span className={className} style={style} tabIndex={decorative ? undefined : 0} aria-label={label}>{children}</span>;
 }
 
-function BridgeIcon({ id, fallback }: { id: string; fallback: React.ReactNode }) {
+function FurnaceSprite({ station, sprite, revision }: {
+  station: string;
+  sprite: "lit_progress" | "burn_progress";
+  revision: string;
+}) {
+  const flame = sprite === "lit_progress";
+  return <img className={flame ? "furnace-flame" : "recipe-arrow"} alt=""
+    src={guiTexture(`sprites/container/${station}/${sprite}`, revision)} />;
+}
+
+function ItemIcon({ id, revision, fallback }: { id: string; revision: string; fallback: React.ReactNode }) {
   const [failed, setFailed] = useState(false);
   return failed ? fallback : <img className="slot-icon" alt="" loading="lazy"
-    src={`/api/icon?${new URLSearchParams({ item: id })}`} onError={() => setFailed(true)} />;
+    src={`/api/icon?${new URLSearchParams({ item: id, v: revision })}`} onError={() => setFailed(true)} />;
 }
 
 export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact }: {
@@ -84,10 +105,17 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
   heading?: string;
   compact?: boolean;
 }) {
+  const revision = useContext(AssetRevision);
   const type = recipe.type.split(":").at(-1) ?? recipe.type;
-  const crafting = (type === "crafting" || type.startsWith("crafting_")) || (recipe.grid && recipe.width && recipe.height);
+  const crafting = type === "crafting" || type.startsWith("crafting_");
   const furnace = ["smelting", "blasting", "smoking", "campfire_cooking"].includes(type);
+  const defaultCookingTime = type === "campfire_cooking" ? 600 : type === "smelting" ? 200 : 100;
+  const cookingTime = recipe.cookingTime ?? defaultCookingTime;
+  const cookingSeconds = cookingTime / 20;
+  const experience = recipe.experience ?? 0;
   const smithing = type.startsWith("smithing");
+  const station = type === "blasting" ? "blast_furnace" : type === "smoking" ? "smoker" : "furnace";
+  const container = crafting ? "crafting_table" : furnace ? station : smithing ? "smithing" : undefined;
   const width = recipe.width ?? 3;
   const height = recipe.height ?? 3;
   const layout = recipe.grid ?? recipe.ingredients;
@@ -96,26 +124,45 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
     const column = index % 3;
     return row < height && column < width ? layout[row * width + column] : null;
   });
-  const slots = (inputs: (RecipeIngredient | null | undefined)[]) => inputs.map((input, index) =>
-    <Slot key={index} ingredient={input} catalog={catalog} onSelect={onSelect} />);
+  const slots = (inputs: (RecipeIngredient | null | undefined)[], inContainer = false) => inputs.map((input, index) =>
+    <Slot key={index} ingredient={input} catalog={catalog} onSelect={onSelect} inContainer={inContainer} />);
+  const result = <Slot ingredient={{ item: recipe.result.item }} count={recipe.result.count}
+    catalog={catalog} onSelect={onSelect} inContainer={!!container} output />;
   return <article className={`recipe-card ${compact ? "compact-recipe" : ""}`}>
     <div className="recipe-heading">
       <div>
         {onOpen ? <button className="recipe-link" onClick={onOpen}>{recipe.id}</button> : <strong>{heading ?? recipe.id}</strong>}
         <small>{type.replaceAll("_", " ")}</small>
+        {furnace && <small className="recipe-processing-time">
+          {cookingSeconds.toFixed(1)}s · {cookingTime}t{experience > 0 && ` · ${experience} XP`}
+        </small>}
       </div>
     </div>
-    <div className="recipe-flow">
-      <div className={crafting ? "craft-grid" : "ingredient-row"}>
-        {smithing ? ["Template", "Base", "Addition"].map((label, index) => (
-          <div className="labeled-slot" key={label}>
-            <Slot ingredient={recipe.ingredients[index]} catalog={catalog} onSelect={onSelect} />
-            <small>{label}</small>
-          </div>
-        )) : slots(crafting ? cells : recipe.ingredients)}
+    {container ? <>
+      <div className={`recipe-container ${crafting ? "crafting-container" : furnace ? "furnace-container" : "smithing-container"}`}
+        style={{
+          backgroundImage: `url("${guiTexture(`container/${container}`, revision)}")`,
+          "--cooking-preview-duration": furnace ? `${Math.min(10, Math.max(1.5, cookingSeconds))}s` : undefined,
+        } as CSSProperties}>
+        {crafting && <div className="container-inputs">{slots(cells, true)}</div>}
+        {furnace && <>
+          <div className="container-inputs">{slots([recipe.ingredients[0]], true)}</div>
+          <FurnaceSprite station={station} sprite="lit_progress" revision={revision} />
+          <FurnaceSprite station={station} sprite="burn_progress" revision={revision} />
+        </>}
+        {smithing && <div className="container-inputs">
+          {slots([recipe.ingredients[0], recipe.ingredients[1], recipe.ingredients[2]], true)}
+        </div>}
+        {result}
       </div>
-      <span className="recipe-arrow" aria-hidden="true">{furnace && <span className="flame">♨</span>}→</span>
-      <Slot ingredient={{ item: recipe.result.item }} count={recipe.result.count} catalog={catalog} onSelect={onSelect} />
-    </div>
+      {furnace && recipe.ingredients.length > 1 && <div className="slot-list">{slots(recipe.ingredients.slice(1))}</div>}
+    </> : <div className="workstation-layout">
+      <div className="workstation-grid">{slots(layout.length ? layout : [null])}</div>
+      <div className="workstation-result">
+        <code className="workstation-badge">{recipe.type}</code>
+        <FurnaceSprite station="furnace" sprite="burn_progress" revision={revision} />
+        {result}
+      </div>
+    </div>}
   </article>;
 }

@@ -52,6 +52,8 @@ export interface RecipeEntry {
   width?: number;
   height?: number;
   grid?: (RecipeIngredient | null)[];
+  cookingTime?: number;
+  experience?: number;
   result: { item: string; count: number };
 }
 
@@ -235,7 +237,24 @@ export interface ModEntry {
   isLibrary?: boolean;
 }
 
+export interface DetectedMinecraftJar {
+  path: string;
+  version: string;
+  source: "prism" | "minecraft" | "custom";
+  valid: boolean;
+}
+
+export interface AssetSetupStatus {
+  configured: boolean;
+  valid: boolean;
+  minecraftJarPath: string | null;
+  version: string | null;
+  error?: string;
+  detectedJars: DetectedMinecraftJar[];
+}
+
 export interface WorkspaceConfig {
+  minecraftJarPath: string | null;
   packPath: string | null;
   instancePath: string | null;
   prismRoot: string | null;

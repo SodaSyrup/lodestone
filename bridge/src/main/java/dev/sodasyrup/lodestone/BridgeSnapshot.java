@@ -15,6 +15,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.npc.VillagerTrades;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.ShapedRecipe;
@@ -56,7 +57,7 @@ record BridgeSnapshot(BridgeSnapshot.Metadata metadata, List<BridgeSnapshot.Item
     }
 
     record Recipe(String id, String type, Integer width, Integer height, List<Map<String, String>> ingredients,
-                  List<Map<String, String>> grid, Result result) implements Entry {
+                  List<Map<String, String>> grid, Result result, Integer cookingTime, Float experience) implements Entry {
     }
 
     record Result(String item, int count) {
@@ -279,9 +280,11 @@ record BridgeSnapshot(BridgeSnapshot.Metadata metadata, List<BridgeSnapshot.Item
             }
         }
         var shaped = recipe instanceof ShapedRecipe shape ? shape : null;
+        var cooking = recipe instanceof AbstractCookingRecipe cookingRecipe ? cookingRecipe : null;
         return new Recipe(holder.id().toString(), BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType()).toString(),
                 shaped == null ? null : shaped.getWidth(), shaped == null ? null : shaped.getHeight(),
-                ingredients, shaped == null ? null : slots, output);
+                ingredients, shaped == null ? null : slots, output,
+                cooking == null ? null : cooking.getCookingTime(), cooking == null ? null : cooking.getExperience());
     }
 
     private static <T> JsonElement encode(Encoder<T> encoder, RegistryOps<JsonElement> ops, T value) {

@@ -22,7 +22,7 @@
   overflow: hidden;
   touch-action: none;
   cursor: grab;
-  background: radial-gradient(ellipse at center, #303946, #171d25 75%);
+  background: radial-gradient(ellipse at center, var(--raised), var(--canvas) 75%);
 }
 .block-stage:active { cursor: grabbing; }
 .block-webgl { position: absolute; inset: 0; }
@@ -52,18 +52,23 @@
 .block-properties { display: grid; gap: 8px; margin-top: 16px; }
 .block-properties fieldset { min-width: 0; border: 1px solid var(--line); }
 .block-properties .pills { flex-wrap: wrap; }
+.block-properties .pills button[aria-pressed="true"] {
+  color: var(--diamond);
+  background: var(--diamond-well);
+  border-color: #356476;
+}
 .world-data { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .world-data-controls { padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid var(--line); }
 .world-data-controls .pills, .worldgen-filters { flex-wrap: wrap; }
 .world-data-controls input { flex: 1 1 160px; min-width: 0; }
 .world-data-scroll { flex: 1; }
 .world-card-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
-.world-card { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 4px; }
+.world-card { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 2px; background: var(--card); box-shadow: var(--bevel); }
 .world-card h3, .world-card h4 { margin: 0 0 6px; }
 .world-card p { margin: 8px 0; }
 .world-card section { margin-top: 14px; }
 .world-badges { margin-top: 8px; }
-.world-badge { border: 1px solid var(--line); border-radius: 4px; padding: 2px 6px; font-size: .85em; }
+.world-badge { border: 1px solid var(--line); border-radius: 2px; padding: 2px 6px; font-size: .85em; background: var(--raised); box-shadow: var(--bevel); }
 .hitbox { height: 112px; display: flex; align-items: flex-end; justify-content: center; gap: 8px; border-bottom: 1px solid var(--line); }
 .hitbox-entity { border: 1px solid #70b7ff; background: #70b7ff33; }
 .hitbox-player { border: 1px dashed #8290a1; }

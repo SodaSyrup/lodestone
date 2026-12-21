@@ -39,11 +39,14 @@ interface DetailProps {
   select: SelectEntry;
 }
 
-export function VisualEditor({ detail: { entry }, kind, catalog, select }: DetailProps) {
+export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, select }: DetailProps) {
   const recipe = "type" in entry ? entry : undefined;
   const item = "name" in entry ? entry : undefined;
   const tag = "entries" in entry ? entry : undefined;
   const output = recipe && catalog.items.get(recipe.result.item);
+  const craftedBy = item ? recipes.filter((entryRecipe) => entryRecipe.result.item === item.id) : [];
+  const usedIn = item ? recipes.filter((entryRecipe) => (entryRecipe.grid ?? entryRecipe.ingredients).some((ingredient) =>
+    ingredient && ("item" in ingredient ? ingredient.item === item.id : tags.some((entryTag) => entryTag.id === ingredient.tag)))) : [];
   return <div className="visual-editor">
     <header className="entry-heading">
       {item || recipe ? <Slot item={item} ingredient={recipe ? { item: recipe.result.item } : undefined}
@@ -66,6 +69,20 @@ export function VisualEditor({ detail: { entry }, kind, catalog, select }: Detai
       </dl>
       {item?.tooltip?.map((line, index) => <p key={index} className="item-lore">{line}</p>)}
     </section>
+    {item && <section className="editor-card">
+      <h2>Recipes ({craftedBy.length})</h2>
+      {craftedBy.length
+        ? <div className="recipe-list">{craftedBy.map((entryRecipe) =>
+          <RecipeCard key={entryRecipe.id} recipe={entryRecipe} catalog={catalog} onSelect={select}
+            onOpen={() => select("recipes", entryRecipe.id)} />)}</div>
+        : <p>No crafting recipes produce this item.</p>}
+    </section>}
+    {item && usedIn.length > 0 && <section className="editor-card">
+      <h2>Used In ({usedIn.length})</h2>
+      <div className="recipe-list">{usedIn.map((entryRecipe) =>
+        <RecipeCard key={entryRecipe.id} recipe={entryRecipe} catalog={catalog} onSelect={select}
+          onOpen={() => select("recipes", entryRecipe.id)} />)}</div>
+    </section>}
     {recipe && <RecipeCard recipe={recipe} catalog={catalog} onSelect={select} heading="Recipe layout" />}
     {tag && <section className="editor-card">
       <h2>Members</h2>

@@ -1,5 +1,5 @@
 .icon-mods { color: #b7a3ef; }
-.icon-progression { color: #74c6df; }
+.icon-progression { color: var(--diamond); }
 .pack-document { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 14px; }
 .pack-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 12px; }
 .pack-heading h2, .workspace-dialog h2 { font-size: 16px; }
@@ -7,16 +7,16 @@
 .pack-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .pack-error { color: var(--removed); }
 .mod-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
-.mod-card { display: grid; align-content: start; justify-items: start; gap: 9px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.mod-card { display: grid; align-content: start; justify-items: start; gap: 9px; padding: 12px; border: 1px solid var(--line); border-radius: 2px; background: var(--card); box-shadow: var(--bevel); }
 .mod-card header { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .mod-card header code { color: var(--muted); font-size: 11px; }
-.mod-mark { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: 6px; font-weight: 700; }
+.mod-mark { display: grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: 2px; font-weight: 700; }
 .mod-mark, .pack-chips .custom-tag { background: hsl(var(--tag-hue) 36% 23%); color: hsl(var(--tag-hue) 68% 82%); }
 .pack-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
-.pack-chips > span, .pack-chips > code { max-width: 100%; padding: 1px 5px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--raised); font-size: 11px; }
-.pack-chips .pack-warning { color: #f5ca88; background: #422e19; }
-.orphan-section { margin-bottom: 12px; padding: 10px; border: 1px solid #6c4a24; border-radius: 6px; background: #251d17; }
-.orphan-section h3 { color: #f5ca88; }
+.pack-chips > span, .pack-chips > code { max-width: 100%; padding: 1px 5px; border-radius: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--raised); box-shadow: var(--bevel); font-size: 11px; }
+.pack-chips .pack-warning { color: var(--gold); background: var(--gold-well); }
+.orphan-section { margin-bottom: 12px; padding: 10px; border: 1px solid #6c4a24; border-radius: 2px; background: var(--gold-well); box-shadow: var(--bevel); }
+.orphan-section h3 { color: var(--gold); }
 .orphan-section p { margin-bottom: 8px; }
 .orphan-section h3 span { margin-left: 5px; }
 .mod-note { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -25,14 +25,26 @@
 .mod-note-form textarea { resize: vertical; }
 .progression-document { display: flex; flex-direction: column; }
 .graph-caption, .graph-pages { margin-bottom: 8px; }
-.graph-scroll { flex: 1; min-height: 160px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: radial-gradient(#344358 1px, transparent 1px) 0 0 / 16px 16px; }
+.graph-scroll {
+  flex: 1;
+  min-height: 160px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background:
+    linear-gradient(90deg, #0004 2px, transparent 2px) 0 0 / 32px 16px,
+    linear-gradient(90deg, #ffffff09 2px, transparent 2px) 16px 8px / 32px 16px,
+    linear-gradient(90deg, #ffffff05 1px, transparent 1px) 0 0 / 8px 8px,
+    linear-gradient(#ffffff08 1px, transparent 1px) 0 0 / 8px 8px,
+    var(--canvas);
+}
 .graph-canvas { position: relative; }
 .graph-canvas > svg { position: absolute; inset: 0; pointer-events: none; }
-.graph-canvas path { fill: none; stroke: #518ba1; stroke-width: 1.65; }
-.graph-canvas .alternate-edge { stroke: #9c8055; stroke-dasharray: 4 3; }
+.graph-canvas path { fill: none; stroke: var(--diamond); stroke-width: 1.65; }
+.graph-canvas .alternate-edge { stroke: #b48d46; stroke-dasharray: 4 3; }
 .graph-canvas h3 { position: absolute; top: 12px; color: var(--muted); font-family: var(--mono); white-space: nowrap; }
-.graph-node { position: absolute; display: grid; gap: 6px; text-align: left; padding: 8px; border-radius: 6px; background: var(--panel); }
-.graph-node:hover { border-color: #518ba1; }
+.graph-node { position: absolute; display: grid; gap: 6px; text-align: left; padding: 8px; border-radius: 2px; background: var(--card); box-shadow: var(--bevel); }
+.graph-node:hover { border-color: var(--diamond); }
 .graph-item { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .graph-item strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-dialog { width: min(680px, 94vw); max-height: 90dvh; }
@@ -45,6 +57,6 @@
 .workspace-dialog button[aria-expanded] { justify-self: start; }
 .prism-instances { display: grid; gap: 8px; max-height: 220px; overflow: auto; }
 .prism-instances button { width: 100%; text-align: left; margin-top: 4px; }
-.prism-instances button[aria-pressed="true"] { border-color: var(--accent); background: var(--active); }
+.prism-instances button[aria-pressed="true"] { border-color: var(--accent); background: var(--active); box-shadow: var(--recess); }
 .prism-create { grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); }
 .prism-create button { grid-column: 1 / -1; justify-self: start; }

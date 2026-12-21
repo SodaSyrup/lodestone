@@ -16,10 +16,12 @@ import { fileReloadScope, readWorkspaceFile, separatePack, workspaceRoot, writeW
 import { WorkspaceWatcher } from "./watcher";
 import { analyzeOverlay, reconcileOverlay } from "./overlay";
 import { launchPrism, runPakku } from "./cli";
+import { assetSetupStatus, resolveIcon, resolveTexture, validateMinecraftJar } from "./assets";
 
 const workspaceFile = resolve(dataDir, "workspace.json");
 const saved = object(readJson(workspaceFile));
 let workspace: WorkspaceConfig = {
+  minecraftJarPath: string(saved.minecraftJarPath) ?? null,
   packPath: string(saved.packPath) ?? null,
   instancePath: string(Bun.env.LODESTONE_INSTANCE_PATH) ?? string(saved.instancePath) ?? null,
   prismRoot: string(saved.prismRoot) ?? null,
@@ -126,9 +128,26 @@ function failure(error: string, status = 400) {
   return Response.json({ error }, { status });
 }
 
+const pngHeaders = { "Content-Type": "image/png", "Cache-Control": "public, max-age=3600" };
+
+function png(bytes: Uint8Array | undefined, error: string) {
+  return bytes ? new Response(Uint8Array.from(bytes), { headers: pngHeaders }) : failure(error, 404);
+}
+
 async function post(request: Request, path: string) {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return failure("Expected a JSON object.");
+  if (path === "/api/assets/jar") {
+    const input = string(body.minecraftJarPath);
+    if (!input || input.includes("\0")) return failure("Enter a valid path to a Minecraft client JAR.");
+    const minecraftJarPath = resolve(input);
+    const error = validateMinecraftJar(minecraftJarPath);
+    if (error) return failure(error);
+    const updated = { ...workspace, minecraftJarPath };
+    writeJson(workspaceFile, updated);
+    workspace = updated;
+    return Response.json(assetSetupStatus(workspace));
+  }
   if (path === "/api/workspace") {
     const updated = { ...workspace };
     for (const key of ["packPath", "instancePath", "prismRoot"] as const) {
@@ -270,7 +289,12 @@ const server = Bun.serve({
     }
     const origin = request.headers.get("Origin");
     if (origin && origin !== url.origin) {
-      return new Response("Forbidden", { status: 403 });
+      let allowed = false;
+      try {
+        const parsed = new URL(origin);
+        allowed = parsed.protocol === "http:" && ["127.0.0.1", "localhost"].includes(parsed.hostname);
+      } catch {}
+      if (!allowed) return new Response("Forbidden", { status: 403 });
     }
     if (request.method === "POST") {
       try {
@@ -297,14 +321,25 @@ const server = Bun.serve({
         summary.reconciliationIssues.push(...reconciliationIssues);
         return Response.json(summary);
       }
+      if (url.pathname === "/api/assets/status") return Response.json(assetSetupStatus(workspace));
+      if (url.pathname === "/api/texture") {
+        const path = url.searchParams.get("path");
+        return png(path ? resolveTexture(workspace, path) : undefined, "Texture not found.");
+      }
       if (url.pathname === "/api/icon") {
         const item = url.searchParams.get("item");
-        if (!bridge?.live || !item) return failure("Icon not found.", 404);
-        try {
-          return await bridge.icon(item);
-        } catch {
-          return failure("Icon not found.", 404);
+        if (!item) return failure("Icon not found.", 404);
+        if (bridge?.live) {
+          try {
+            const response = await bridge.icon(item);
+            if (response.ok && response.headers.get("Content-Type")?.startsWith("image/png")) {
+              return new Response(response.body, { headers: pngHeaders });
+            }
+          } catch {
+            // Use local textures when the bridge cannot supply an icon.
+          }
         }
+        return png(resolveIcon(workspace, item), "Icon not found.");
       }
       if (url.pathname === "/api/workspace") return Response.json(workspace);
       if (url.pathname === "/api/prism/instances") return Response.json(listPrismInstances(workspace.prismRoot));

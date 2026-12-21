@@ -1,0 +1,43 @@
+.asset-setup {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  padding: clamp(16px, 5vw, 48px);
+  background: #191b1d;
+  color: #eeefec;
+}
+.asset-setup-panel {
+  width: min(100%, 720px);
+  padding: clamp(16px, 4vw, 34px);
+  background: #292b2e;
+  border: 2px solid #52555a;
+  box-shadow: inset -3px -3px #202124, 6px 6px #101113;
+}
+.asset-setup h1 { margin: 0; font-size: clamp(28px, 6vw, 48px); text-shadow: 3px 3px #141517; }
+.asset-setup h2 { margin: 20px 0 8px; font-size: 15px; }
+.asset-setup fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.asset-setup-jars { display: grid; gap: 8px; max-height: 36vh; overflow: auto; }
+.asset-setup button {
+  padding: 8px 12px;
+  color: inherit;
+  background: #3a3d40;
+  border: 2px solid;
+  border-color: #676b70 #202124 #202124 #676b70;
+}
+.asset-setup button:hover:enabled { background: #485047; border-top-color: #97ab88; }
+.asset-setup-jars button { text-align: left; }
+.asset-source { margin-inline: 8px; padding: 2px 6px; background: #222624; color: #cedfc3; font-size: 12px; }
+.asset-setup-jars code { display: block; margin-top: 6px; overflow-wrap: anywhere; color: #c3c6c1; }
+.asset-setup form { margin-top: 22px; }
+.asset-setup label { display: block; margin-bottom: 6px; }
+.asset-setup-input { display: flex; flex-wrap: wrap; gap: 8px; }
+.asset-setup-input input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 8px;
+  background: #17191b;
+  color: inherit;
+  border: 1px solid #777;
+}

@@ -61,7 +61,7 @@ function ModCard({ entry, onSave }: { entry: ModAuditEntry; onSave: () => void }
       <label>Quick note<textarea name="note" maxLength={4000} rows={3} defaultValue={note} /></label>
       {error && <p className="pack-error" role="alert">{error}</p>}
       <div className="pack-actions">
-        <button disabled={busy}>Save</button>
+        <button className="primary-button" disabled={busy}>Save</button>
         <button disabled={busy} type="button" onClick={() => setEditing(false)}>Cancel</button>
       </div>
     </form> : <button onClick={() => setEditing(true)}>Edit tags and note</button>}
