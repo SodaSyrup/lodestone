@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSy
 import { parse } from "acorn";
 import { basename, join } from "node:path";
 import type { KubeJsInsertAction, KubeJsInsertResult, KubeJsLogError, KubeJsRecipeWriteResult, KubeJsReference, KubeJsScriptBucket, KubeJsSummary, WorkspaceConfig } from "@lodestone/protocol";
-import { isWorkspaceDirectory, readWorkspaceFile, workspaceFiles, writeWorkspaceFile } from "./files";
+import { isWorkspaceDirectory, readWorkspaceFile, separatePack, workspaceFiles, writeWorkspaceFile } from "./files";
 import { classifyReloadScope } from "./reload-scope";
 
 const buckets = ["startup_scripts", "server_scripts", "client_scripts"] as const;
@@ -28,6 +28,7 @@ type RootKind = KubeJsSummary["rootKind"];
 type Location = { workspacePath: string; folder: string; kind: RootKind };
 
 function detectRoots(workspace: WorkspaceConfig, rootKind?: RootKind): Location[] {
+  const locations: Location[] = [];
   for (const kind of ["pack", "instance"] as const) {
     if (rootKind && kind !== rootKind) continue;
     const path = kind === "pack" ? workspace.packPath : workspace.instancePath;
@@ -36,9 +37,9 @@ function detectRoots(workspace: WorkspaceConfig, rootKind?: RootKind): Location[
     const roots = (kind === "pack" ? packFolders : ["kubejs"])
       .filter((folder) => isWorkspaceDirectory(workspacePath, folder))
       .map((folder) => ({ workspacePath, folder, kind }));
-    if (roots.length) return roots;
+    locations.push(...roots);
   }
-  return [];
+  return locations;
 }
 
 function writableRoot(workspace: WorkspaceConfig, bucket: KubeJsScriptBucket, preferOverrides = true): Location {
@@ -275,15 +276,27 @@ export function insertKubeJsSnippet(workspace: WorkspaceConfig, { action, id, ta
 }
 
 export function writeKubeJsRecipeStatements(
-  workspace: WorkspaceConfig, { scriptName = "recipes.js", statements }: Record<string, unknown>,
+  workspace: WorkspaceConfig, { scriptName = "recipes.js", relativePath, root: kind, statements }: Record<string, unknown>,
 ): KubeJsRecipeWriteResult {
-  const filename = scriptFilename(scriptName);
   if (!Array.isArray(statements) || !statements.length || statements.length > 20 ||
       statements.some((statement) => typeof statement !== "string" || !statement.trim() || statement.includes("\0"))) {
     throw new Error("Enter 1 to 20 recipe statements without NUL bytes.");
   }
-  const root = writableRoot(workspace, "server_scripts", false);
-  return writeHandlerStatements(workspace, root, `server_scripts/${filename}`, recipeHandler, statements);
+  if (relativePath !== undefined || kind !== undefined) {
+    const root = kubeJsScriptFile(workspace, relativePath, kind);
+    if (typeof relativePath !== "string" || !root.instanceRelativePath.startsWith("kubejs/server_scripts/")) {
+      throw new Error("Select an existing server script.");
+    }
+    // Validate all path components before creating directories or writing.
+    readWorkspaceFile({ ...workspace, packPath: root.workspacePath }, relativePath);
+    return writeHandlerStatements(workspace, root, relativePath.slice(root.folder.length + 1), recipeHandler, statements);
+  }
+  const file = `server_scripts/${scriptFilename(scriptName)}`;
+  const existing = detectRoots(workspace).find(({ workspacePath, folder }) =>
+    isWorkspaceDirectory(workspacePath, `${folder}/server_scripts`) &&
+    lstatSync(join(workspacePath, folder, file), { throwIfNoEntry: false }));
+  const root = existing ?? writableRoot(workspace, "server_scripts", false);
+  return writeHandlerStatements(workspace, root, file, recipeHandler, statements);
 }
 
 function writeHandlerStatements(workspace: WorkspaceConfig, root: Location, file: string,
@@ -295,6 +308,18 @@ function writeHandlerStatements(workspace: WorkspaceConfig, root: Location, file
   const created = !lstatSync(path, { throwIfNoEntry: false });
   const fileWorkspace = { ...workspace, packPath: root.workspacePath };
   const content = created ? "" : readWorkspaceFile(fileWorkspace, relativePath).content;
+  let reloadError: string | undefined;
+  if (handler === recipeHandler && root.kind === "pack" && separatePack(workspace)) {
+    const instanceFile = `kubejs/${file}`;
+    try {
+      const current = readWorkspaceFile({ ...workspace, packPath: null }, instanceFile);
+      if (current.content !== content) {
+        reloadError = "The instance script differs from the pack script. Review both files before syncing.";
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
   const separator = content.match(/\r\n|\n|\r/)?.[0] ?? "\n";
   const block = handlerBlock(content, handler);
   const format = (parameter: string, indent: string) => statements.map((statement) =>
@@ -321,5 +346,5 @@ function writeHandlerStatements(workspace: WorkspaceConfig, root: Location, file
   const next = before + inserted + after;
   if (created) writeFileSync(path, next, { flag: "wx" });
   else writeWorkspaceFile(fileWorkspace, relativePath, next, content, root.workspacePath);
-  return { relativePath, root: root.kind, line: before.split(/\r\n|\r|\n/).length, created };
+  return { relativePath, root: root.kind, ...(reloadError && { reloadError, reloaded: false }), line: before.split(/\r\n|\r|\n/).length, created };
 }

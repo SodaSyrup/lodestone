@@ -12,7 +12,7 @@ import { isRegistryKind, isSampleSnapshot, RegistryStore } from "./store";
 
 import { dataDir, object, readJson, stateDir, string, workspaceDataPath, writeJson } from "./local-json";
 import { createPrismInstance, findPrismInstance, installBridgeToInstance, listPrismInstances, minecraftPath, PrismNotFound, updatePrismInstance, validGroup } from "./prism";
-import { pakkuSummary, preparePakkuVersion, syncOverrides, syncPakkuToInstance, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
+import { overrideApplied, pakkuSummary, preparePakkuVersion, syncOverrides, syncPakkuToInstance, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
 import { cachedPlatformUpdates, checkPlatformUpdates, getModrinthIcons, getModrinthProject, searchModrinth } from "./platforms";
 import { loadEquipmentStages, loadMilestones, loadNotes, saveEquipmentStage, saveMilestone, saveNote } from "./pack-meta";
 import { modAudit } from "./audit";
@@ -153,6 +153,7 @@ let gameAction = false;
 let applying = 0;
 let autoApplyQueue = Promise.resolve();
 let pollingBridge = false;
+let capturedWorld: number | undefined;
 let waitingForWorld = false;
 let refresh = Promise.resolve();
 let workspaceGeneration = 0;
@@ -179,10 +180,10 @@ async function reloadBridge(client: BridgeClient, scope: ReloadRequest["scope"],
   if (result.status >= 200 && result.status < 300) {
     const payload = JSON.parse(result.body || "{}");
     if (payload.success === true && workspaceGeneration === generation && bridge === client) {
-      if (scriptReload) watcher.markApplied(new Map([...changes].filter(([path]) => path === savedPath)));
+      if (scriptReload) watcher.markApplied(new Map([...changes].filter(([path, value]) => path === savedPath && value !== undefined)));
       else if (!separatePack(workspace)) watcher.markApplied(changes);
       else if (syncedOverrides) watcher.markApplied(new Map(
-        [...changes].filter(([path]) => path.startsWith("overrides/")),
+        [...changes].filter(([path, value]) => overrideApplied(workspace.instancePath!, path, value === undefined)),
       ));
       publish();
     }
@@ -227,13 +228,14 @@ function kubeJsReloadScope(path: string) {
   if (relativePath.startsWith("kubejs/client_scripts/")) return "KUBEJS_CLIENT";
 }
 
-function autoApplyScript(client: BridgeClient, scope: "KUBEJS_SERVER" | "KUBEJS_CLIENT", path: string) {
+function autoApplyScript(client: BridgeClient, scope: "KUBEJS_SERVER" | "KUBEJS_CLIENT", path: string, root: unknown) {
   applying++;
   publish();
   const operation = autoApplyQueue.then(async () => {
     try {
       if (bridge !== client || !client.live) throw new Error("The bridge disconnected before reload.");
-      const reply = await reloadBridge(client, scope, false, path);
+      const watchedPath = root === "instance" && separatePack(workspace) ? undefined : path;
+      const reply = await reloadBridge(client, scope, false, watchedPath);
       const payload = JSON.parse(reply.body || "{}");
       if (reply.status >= 300 || payload.success !== true) {
         throw new Error(payload.errors?.join(" ") || payload.error || "Reload failed.");
@@ -241,7 +243,9 @@ function autoApplyScript(client: BridgeClient, scope: "KUBEJS_SERVER" | "KUBEJS_
       await refreshLiveSnapshot(client);
       return { reloaded: true };
     } catch (error) {
-      return { reloaded: false, reloadError: (error as Error).message };
+      const reloadError = (error as Error).message;
+      publish({ type: "log_error", payload: { message: reloadError } });
+      return { reloaded: false, reloadError };
     } finally {
       applying--;
       publish();
@@ -278,12 +282,10 @@ async function launchLinkedGame(restart: boolean) {
     }
     checkWorkspace();
     if (separatePack(config)) syncOverrides(config);
-    const syncedRevision = restartRevision;
     const result = await launchPrism(config, {
       instanceDir: instance.id, world: config.prismDefaultWorld ?? undefined,
     }, cliOutput);
     if (!result.ok) throw new Error(result.stderr.trim() || "Prism could not launch the instance.");
-    if (restart && workspace === config && restartRevision === syncedRevision) restartRequired = false;
     return Response.json({ ok: true, message: `Launching ${instance.name}.` });
   } finally {
     gameAction = false;
@@ -298,7 +300,8 @@ async function connectBridge(instancePath: string, readyClient?: BridgeClient) {
   const generation = workspaceGeneration;
   try {
     const client = readyClient ?? await BridgeClient.fromPath(instancePath);
-    const worldReady = !!readyClient || await client.worldReady().catch(() => false);
+    const revision = restartRevision;
+    const health = await client.worldHealth().catch(() => undefined);
     next = client;
     const previous = store.header(client.snapshotId);
     const predictions = previous
@@ -308,6 +311,7 @@ async function connectBridge(instancePath: string, readyClient?: BridgeClient) {
     await client.connect((event) => {
       if (bridge !== client) return;
       publish(event);
+      if (event.type === "world_changed") void pollBridge();
       if (event.type === "registry_diff" || (event.type === "reload_finished" && event.payload?.success && !applying)) {
         void refreshLiveSnapshot(client).catch(() => {});
       }
@@ -316,10 +320,12 @@ async function connectBridge(instancePath: string, readyClient?: BridgeClient) {
     });
     if (generation !== workspaceGeneration) throw new Error("The workspace changed during connection.");
     store.save(snapshot, true);
+    const newSession = !bridge || (!bridge.live && !bridge.sameSession(client));
     bridge?.close();
     bridge = client;
-    restartRequired = false;
-    waitingForWorld = !worldReady;
+    if (newSession && revision === restartRevision) restartRequired = false;
+    waitingForWorld = !health?.loaded;
+    capturedWorld = health?.generation;
     reconciliationIssues = reconcileOverlay(predictions, snapshot);
     publish();
   } catch (error) {
@@ -568,6 +574,7 @@ async function post(request: Request, path: string) {
     }
     const write = path.endsWith("/recipe") ? writeKubeJsRecipeStatements : insertKubeJsSnippet;
     const result = write(workspace, body);
+    if (result.reloadError) return Response.json(result);
     const scope = kubeJsReloadScope(result.relativePath);
     try {
       if (result.root === "pack") {
@@ -575,7 +582,7 @@ async function post(request: Request, path: string) {
       }
       const client = bridge;
       if (client?.live && scope && body.autoApply !== false && body.syncAndReload !== false) {
-        Object.assign(result, await autoApplyScript(client, scope, result.relativePath));
+        Object.assign(result, await autoApplyScript(client, scope, result.relativePath, result.root));
       }
     } catch (error) {
       Object.assign(result, { reloaded: false, reloadError: (error as Error).message });
@@ -611,7 +618,7 @@ async function post(request: Request, path: string) {
         }
       }
       if (client?.live && scriptScope && syncAndReload !== false) {
-        return Response.json({ saved: true, ...await autoApplyScript(client, scriptScope, file) });
+        return Response.json({ saved: true, ...await autoApplyScript(client, scriptScope, file, body.rootKind) });
       }
       if (syncAndReload && client && scope) {
         const syncedOverrides = separatePack(workspace);
@@ -1042,12 +1049,21 @@ async function pollBridge() {
   pollingBridge = true;
   try {
     if (current?.live) {
-      if (!waitingForWorld || !await current.worldReady() || bridge !== current || !current.live) return;
+      const health = await current.worldHealth();
+      if (bridge !== current || !current.live) return;
+      if (!health.loaded) {
+        waitingForWorld = true;
+        return;
+      }
+      if (!waitingForWorld && health.generation === capturedWorld) return;
       await refreshLiveSnapshot(current);
-      if (bridge === current && current.live) waitingForWorld = false;
+      if (bridge === current && current.live) {
+        capturedWorld = health.generation;
+        waitingForWorld = false;
+      }
     } else if (path && existsSync(resolve(path, BRIDGE_CONNECTION_FILE))) {
       const client = await BridgeClient.fromPath(path);
-      if (await client.worldReady() && generation === workspaceGeneration && bridge === current &&
+      if ((await client.worldHealth()).loaded && generation === workspaceGeneration && bridge === current &&
           !bridge?.live && !connecting && !gameAction && autoConnectPath() === path) {
         await connectBridge(path, client);
       }

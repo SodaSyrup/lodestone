@@ -1,3 +1,4 @@
+import JSON5 from "json5";
 import { linkSync, lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ModEntry, ObliteratorConfig, ObliteratorListKey, ObliteratorSummary, WorkspaceConfig } from "@lodestone/protocol";
@@ -50,20 +51,62 @@ function normalizeConfig(value: unknown): ObliteratorConfig {
     }
     config.use_hashmap_optimizations = data.use_hashmap_optimizations;
   }
-  return config;
+  return { ...data, ...config };
 }
 
 function parseConfig(source: string) {
-  // Match strings first so comment markers and commas inside them stay intact.
-  const strings = /"(?:[^"\\]|\\[\s\S])*"/.source;
-  const comments = /\/\/[^\r\n]*|\/\*[\s\S]*?\*\//.source;
-  const clean = source.replace(/^\uFEFF/, "")
-    .replace(new RegExp(`${strings}|${comments}`, "g"), (token) => token.startsWith("/") ? " " : token)
-    .replace(new RegExp(`${strings}|,(?=\\s*[\\]}])`, "g"), (token) => token === "," ? "" : token);
-  return normalizeConfig(JSON.parse(clean));
+  return normalizeConfig(JSON5.parse(source));
+}
+
+// JSON5 validates the document first. Skip strings and comments when locating top-level values.
+function valueRanges(source: string) {
+  const tokens = /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\/|[{}[\],:]|[^\s{}[\],:\/]+/g;
+  const ranges = new Map<string, { start: number; end: number }>();
+  let depth = 0;
+  let key: string | undefined;
+  let start = -1;
+  let end = 0;
+  for (const match of source.matchAll(tokens)) {
+    const token = match[0];
+    if (token.startsWith("/")) continue;
+    if (depth === 1 && (token === "," || token === "}")) {
+      if (key !== undefined && start >= 0) ranges.set(key, { start, end });
+      key = undefined;
+      start = -1;
+    } else if (depth === 1 && key === undefined) {
+      key = Object.keys(JSON5.parse("{" + token + ":0}"))[0];
+    } else if (depth === 1 && token !== ":" && start < 0) {
+      start = match.index;
+    }
+    if (token === "{" || token === "[") depth++;
+    if (token === "}" || token === "]") depth--;
+    end = match.index + token.length;
+  }
+  return ranges;
+}
+
+function updateConfig(source: string, value: unknown) {
+  const previous = parseConfig(source);
+  const config = normalizeConfig({ ...previous, ...object(value) });
+  const ranges = valueRanges(source);
+  const edits = [];
+  for (const key of Object.keys(defaults()) as (keyof ObliteratorConfig)[]) {
+    const text = JSON.stringify(config[key]);
+    if (JSON.stringify(previous[key]) === text) continue;
+    const range = ranges.get(key);
+    if (!range) return formatObliteratorJson5(config);
+    edits.push({ ...range, text });
+  }
+  for (const { start, end, text } of edits.sort((a, b) => b.start - a.start)) {
+    source = source.slice(0, start) + text + source.slice(end);
+  }
+  return source;
 }
 
 export function formatObliteratorJson5(config: ObliteratorConfig): string {
+  const known = defaults();
+  const extra = Object.entries(config).filter(([key]) => !Object.hasOwn(known, key))
+    .map(([key, value]) => ",\n  " + JSON.stringify(key) + ": " + JSON5.stringify(value)).join("");
   const list = (key: ObliteratorListKey) => {
     const entries = config[key];
     const value = entries.length ? `[\n${entries.map((entry) => `    ${JSON.stringify(entry)}`).join(",\n")}\n  ]` : "[]";
@@ -106,7 +149,7 @@ ${list("only_disable_recipes")}
   // Recommended for 20 or more blacklisted items.
   // Enabling this disables regular expressions in the item lists.
   // NBT regular expressions still apply.
-  "use_hashmap_optimizations": ${config.use_hashmap_optimizations}
+  "use_hashmap_optimizations": ${config.use_hashmap_optimizations}${extra}
 }
 `;
 }
@@ -184,16 +227,18 @@ function writeConfig(workspace: WorkspaceConfig, location: Location, content: st
 }
 
 export function saveObliteratorConfig(workspace: WorkspaceConfig, value: unknown, mods?: ModEntry[]) {
-  const config = normalizeConfig(value);
+  const existing = detect(workspace);
   const { packPath, instancePath } = workspace;
   const root = packPath ?? instancePath;
   if (!root) throw new Error("Set a pack or instance folder first.");
-  const location = detect(workspace) ?? {
+  const location = existing ?? {
     root,
     rootKind: packPath ? "pack" : "instance",
     relativePath: packPath && isWorkspaceDirectory(packPath, ".pakku") ? packPaths[0]! : configPath,
   };
-  writeConfig(workspace, location, formatObliteratorJson5(config));
+  const content = existing ? updateConfig(readConfig(workspace, existing), value)
+    : formatObliteratorJson5(normalizeConfig(value));
+  writeConfig(workspace, location, content);
   return obliteratorSummary(workspace, mods);
 }
 

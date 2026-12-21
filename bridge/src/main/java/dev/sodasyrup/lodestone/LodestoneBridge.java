@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -18,6 +19,7 @@ public final class LodestoneBridge {
     static final String MINECRAFT_VERSION = "1.21.1";
     static final int PROTOCOL_VERSION = 1;
 
+    private static final AtomicLong WORLD_GENERATION = new AtomicLong(0);
     private static BridgeHttpServer bridge;
     static volatile MinecraftServer server;
     static volatile Client client;
@@ -76,13 +78,24 @@ public final class LodestoneBridge {
         }
     }
 
-    public static void serverStarted(MinecraftServer started) {
+    static long worldGeneration() {
+        return WORLD_GENERATION.get();
+    }
+
+    public static synchronized void serverStarted(MinecraftServer started) {
+        WORLD_GENERATION.incrementAndGet();
         server = started;
+        if (bridge != null) {
+            bridge.worldChanged(true);
+        }
     }
 
     public static synchronized void serverStopping(MinecraftServer stopping) {
         if (server == stopping) {
             server = null;
+            if (bridge != null) {
+                bridge.worldChanged(false);
+            }
         }
         if (stopping.isDedicatedServer()) {
             stop();

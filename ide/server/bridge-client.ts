@@ -40,11 +40,15 @@ export class BridgeClient {
     });
   }
 
-  async worldReady() {
+  sameSession(other: BridgeClient) {
+    return this.connection.token === other.connection.token;
+  }
+
+  async worldHealth() {
     const response = await this.request("/api/health", undefined, 2000);
     if (!response.ok) throw new Error(`Bridge health request failed (${response.status}).`);
-    const health = await response.json() as { worldLoaded?: boolean; ok?: boolean };
-    return health.worldLoaded ?? (health.ok === true);
+    const health = await response.json() as { worldLoaded?: boolean; worldGeneration?: number; ok?: boolean };
+    return { loaded: health.worldLoaded ?? (health.ok === true), generation: health.worldGeneration };
   }
 
   async snapshot(): Promise<Snapshot> {
@@ -75,7 +79,7 @@ export class BridgeClient {
       } catch {
         return;
       }
-      if (event && ["reload_started", "reload_finished", "registry_diff", "log_error"].includes(event.type)) {
+      if (event && ["world_changed", "reload_started", "reload_finished", "registry_diff", "log_error"].includes(event.type)) {
         onEvent(event);
       }
     };

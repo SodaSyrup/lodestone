@@ -61,8 +61,8 @@ function readText(target: string) {
 }
 
 export function fileReloadScope(workspace: WorkspaceConfig, path: unknown) {
-  if (typeof path !== "string" || (separatePack(workspace) && !path.startsWith("overrides/"))) return;
-  const scope = classifyReloadScope(path);
+  if (typeof path !== "string" || (separatePack(workspace) && instanceRelativePath(path) === path)) return;
+  const scope = classifyReloadScope(instanceRelativePath(path));
   if (scope === "CLIENT_ASSETS" || scope === "SERVER_DATA") return scope;
 }
 
@@ -95,7 +95,7 @@ export function writeWorkspaceFile(workspace: WorkspaceConfig, path: unknown, co
   }
 }
 
-const overridePrefixes = [".pakku/overrides/", ".pakku/client-overrides/", "overrides/", "client-overrides/"];
+export const overridePrefixes = [".pakku/overrides/", ".pakku/client-overrides/", "overrides/", "client-overrides/"];
 
 export function instanceRelativePath(path: string) {
   const prefix = overridePrefixes.find((prefix) => path.startsWith(prefix));

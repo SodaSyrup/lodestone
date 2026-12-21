@@ -250,7 +250,7 @@ export async function gitDiff(workspace: WorkspaceConfig, query: URLSearchParams
   const path = filePath(query.get("path"));
   const value = query.get("staged");
   if (value !== null && value !== "true" && value !== "false") throw new Error("Invalid staged option.");
-  const staged = value === "true";
+  let staged = value === "true";
   const root = await requireRepository(workspace);
   const options = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"];
   const commit = query.get("commit");
@@ -259,7 +259,10 @@ export async function gitDiff(workspace: WorkspaceConfig, query: URLSearchParams
     return { path, staged: false, commit, diff };
   }
   let diff = await run(root, ["diff", ...options, ...(staged ? ["--cached"] : []), "--", path]);
-  if (!diff && !staged) diff = await run(root, ["diff", ...options, "--cached", "--", path]);
+  if (!diff && !staged) {
+    diff = await run(root, ["diff", ...options, "--cached", "--", path]);
+    staged = !!diff;
+  }
   if (!diff && !staged) {
     const untracked = await run(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", path]);
     if (untracked.split("\0").includes(path)) diff = await untrackedDiff(root, path);

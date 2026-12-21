@@ -18,7 +18,7 @@ import { WorkspaceDialog } from "./workspace";
 import { PrismDialog } from "./prism-panel";
 import { PakkuDialog, pakkuLoaderLabels, usePakku } from "./pakku-panel";
 import { errorScript, KubeJsErrors, KubeJsSidebar, type KubeJsFile } from "./kubejs-panel";
-import { ConfigsSidebar, ConfigSpecView } from "./configs-panel";
+import { configPath, ConfigsSidebar, ConfigSpecView } from "./configs-panel";
 import { itemRuleLists, ObliteratorSidebar, useObliterator, type OpenObliterator } from "./obliterator";
 import { RecipeWizard } from "./recipe-wizard";
 import { WorkspaceFile } from "./workspace-file";
@@ -54,8 +54,8 @@ interface OpenFileTab {
   dirty: boolean;
 }
 
-function workspaceFileKey(path: string, rootKind?: KubeJsFile["root"]) {
-  return `file:${rootKind ?? "workspace"}:${path}`;
+function workspaceFileKey(workspace: string, path: string, rootKind?: KubeJsFile["root"]) {
+  return `file:${workspace}:${rootKind ?? "workspace"}:${path}`;
 }
 
 const panelSizes = {
@@ -118,6 +118,8 @@ function describeEvent(event: InspectorEvent) {
     case "reload_finished": return event.payload.success
       ? `Reload complete · ${event.payload.scope}`
       : `Reload failed · ${event.payload.scope} ${event.payload.errors.join(" ")}`;
+    case "world_changed":
+      return event.payload.worldLoaded ? "World loaded." : "World closed.";
     case "registry_diff":
       return `${registryLabels[event.payload.registry]} · +${event.payload.added.length} ~${event.payload.changed.length} −${event.payload.removed.length}`;
     case "cli_output": return event.payload.message;
@@ -202,6 +204,15 @@ function App() {
   const copyId = editor?.kind === "mods" ? editor.id : activeEntry?.id;
   const hasTabs = !!(workspace.tabs.length || openFiles.length || documents.length);
   const { packPath, instancePath } = workspaceConfig ?? {};
+  const fileWorkspace = JSON.stringify([packPath, instancePath]);
+  useEffect(() => {
+    fileRequest.current++;
+    pendingFiles.current.clear();
+  }, [workspaceRevision, fileWorkspace]);
+  useEffect(() => {
+    updateOpenFiles(() => []);
+    setActiveFileKey(undefined);
+  }, [fileWorkspace]);
   const pakku = usePakku(workspaceRevision, showOutput, () => setRevision((value) => value + 1));
   const modUpdateCount = pakku.summary?.detected ? pakku.updates?.updateCount ?? 0 : 0;
   const orphanCount = mods.entries?.filter(({ isOrphanLibrary }) => isOrphanLibrary).length ?? 0;
@@ -299,7 +310,7 @@ function App() {
     try {
       const result = await postJson<KubeJsInsertResult>("/api/kubejs/insert", action);
       setKubeJsRevision((value) => value + 1);
-      const key = workspaceFileKey(result.relativePath, result.root);
+      const key = workspaceFileKey(fileWorkspace, result.relativePath, result.root);
       const hasDraft = currentFiles.current.some((tab) => tab.key === key && tab.dirty);
       const opened = await openFile(result.relativePath, true, result.root, hasDraft ? undefined : result.line);
       const filename = result.relativePath.split("/").at(-1);
@@ -326,7 +337,7 @@ function App() {
   }
 
   async function openFile(path: string, refresh = false, rootKind?: KubeJsFile["root"], jumpLine?: number) {
-    const key = workspaceFileKey(path, rootKind);
+    const key = workspaceFileKey(fileWorkspace, path, rootKind);
     const current = currentFiles.current.find((tab) => tab.key === key);
     const request = ++fileRequest.current;
     if (current) {
@@ -964,6 +975,7 @@ function App() {
         </div>
         {openFiles.map(({ key, ...file }) => <div key={key} className="file-document" hidden={key !== activeFileKey}>
           <WorkspaceFile key={file.revision} {...file} canReload={live && (file.reloadScope === "SERVER_DATA" || file.reloadScope === "CLIENT_ASSETS")}
+            specs={snapshot?.configSpecs?.filter(spec => configPath(spec.file) === configPath(file.path))}
             scriptErrors={scriptErrors(file)} onDirty={(dirty) => {
               if (currentFiles.current.some((tab) => tab.key === key && tab.revision === file.revision && tab.dirty !== dirty)) {
                 updateOpenFiles((tabs) => tabs.map((tab) => tab.key === key ? { ...tab, dirty } : tab));

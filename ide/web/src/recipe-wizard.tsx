@@ -188,8 +188,8 @@ export function RecipeWizard({ catalog, snapshot, kubeJs, initial, outputItem, o
     return rows;
   }, [catalog, picker, pickerFilter, query, snapshot]);
 
-  const scripts = kubeJs?.scripts.filter((script) => /\.js$/i.test(script.name) &&
-    script.path === `${kubeJs.rootPath}/server_scripts/${script.name}`) ?? [];
+  const scripts = kubeJs?.scripts.filter((script) => script.bucket === "server_scripts") ?? [];
+  const selectedScript = scripts.find(({ root, relativePath }) => scriptName === `${root}: ${relativePath}`);
   const crafting = mode === "shaped" || mode === "shapeless";
   const container = crafting ? "crafting_table" : mode === "cooking" ? station.station : mode === "smithing" ? "smithing" : undefined;
 
@@ -232,7 +232,9 @@ export function RecipeWizard({ catalog, snapshot, kubeJs, initial, outputItem, o
     setSaved(undefined);
     setError("");
     try {
-      const request: KubeJsRecipeWriteRequest = { scriptName: scriptName.trim() || undefined, statements };
+      const request: KubeJsRecipeWriteRequest = selectedScript
+        ? { root: selectedScript.root, relativePath: selectedScript.relativePath, statements }
+        : { scriptName: scriptName.trim() || undefined, statements };
       const result = await postJson<KubeJsRecipeWriteResult>("/api/kubejs/recipe", request);
       setSaved(result);
       onSaved(result);
@@ -344,10 +346,11 @@ export function RecipeWizard({ catalog, snapshot, kubeJs, initial, outputItem, o
     </div>
     <div className="recipe-wizard-controls recipe-wizard-save">
       <label>Target script
-        <input value={scriptName} placeholder="recipes.js" list={`${id}-scripts`} maxLength={123}
+        <input value={scriptName} placeholder="recipes.js" list={`${id}-scripts`}
           onChange={(event) => setScriptName(event.target.value)} />
       </label>
-      <datalist id={`${id}-scripts`}>{scripts.map(({ name }) => <option key={name} value={name} />)}</datalist>
+      <datalist id={`${id}-scripts`}>{scripts.map(({ root, relativePath }) =>
+        <option key={`${root}:${relativePath}`} value={`${root}: ${relativePath}`} />)}</datalist>
       <button className="primary-button" disabled={busy || !preview} onClick={() => void save()}>Add to KubeJS Script</button>
     </div>
     {error && <p role="alert">{error}</p>}

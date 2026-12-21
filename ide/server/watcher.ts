@@ -1,7 +1,7 @@
 import { realpathSync, lstatSync, watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import type { PendingChange, ReloadScope } from "@lodestone/protocol";
-import { isIgnored, isWorkspaceDirectory, workspaceFiles } from "./files";
+import { instanceRelativePath, overridePrefixes, isIgnored, isWorkspaceDirectory, workspaceFiles } from "./files";
 import { classifyReloadScope } from "./reload-scope";
 
 function signature(root: string, path: string) {
@@ -14,9 +14,10 @@ const manifests = ["pakku.json", "pakku-lock.json"];
 
 function relevantEvent(file: string) {
   if (isIgnored(file)) return false;
-  const [first, second] = file.split(/[\\/]/);
+  const path = file.replaceAll("\\", "/");
+  const [first] = instanceRelativePath(path).split("/");
   return watchedFolders.includes(first) || manifests.includes(first) ||
-    (first === "overrides" && (!second || watchedFolders.includes(second)));
+    overridePrefixes.some((prefix) => prefix.startsWith(path + "/"));
 }
 
 export class WorkspaceWatcher {
@@ -69,12 +70,12 @@ export class WorkspaceWatcher {
     const current = new Map<string, ReturnType<typeof signature>>();
     const root = this.root;
     if (!root) return current;
-    for (const prefix of ["", "overrides/"]) {
+    for (const prefix of ["", ...overridePrefixes]) {
       for (const name of watchedFolders) {
         const folder = prefix + name;
         if (!isWorkspaceDirectory(root, folder)) continue;
         for (const path of workspaceFiles(root, folder)) {
-          if (!classifyReloadScope(path)) continue;
+          if (!classifyReloadScope(instanceRelativePath(path))) continue;
           const value = signature(root, path);
           if (value) current.set(path, value);
         }
@@ -91,7 +92,7 @@ export class WorkspaceWatcher {
     this.current = this.scan();
     this.pending.clear();
     for (const path of new Set([...this.baseline.keys(), ...this.current.keys()])) {
-      const scope = classifyReloadScope(path);
+      const scope = classifyReloadScope(instanceRelativePath(path));
       if (scope && this.baseline.get(path) !== this.current.get(path)) this.pending.set(path, scope);
     }
   }

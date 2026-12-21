@@ -1285,3 +1285,57 @@ dialog form, dialog label { display: grid; gap: 8px; }
 }
 .edit-anywhere-menu button:not(:disabled):is(:hover, :focus-visible) { background: var(--active); }
 .edit-anywhere-menu button > span { color: var(--accent); }
+
+.workspace-panes { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.workspace-panes > .code-editor { flex: 1 1 0; }
+.visual-config {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: auto;
+  padding: 0 12px 16px;
+  border-right: 1px solid var(--line);
+  container-type: inline-size;
+  accent-color: var(--accent);
+}
+.config-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--canvas);
+  padding: 10px 0;
+}
+.config-tools input[type="search"] { flex: 1 1 150px; min-width: 0; }
+.config-section { margin: 8px 0; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); }
+.config-section .config-section { margin: 8px; }
+.config-section > button { width: 100%; text-align: left; padding: 7px 10px; background: var(--card); overflow-wrap: anywhere; }
+.visual-config code { font: 11px var(--mono); color: var(--quiet); margin-inline-start: 4px; }
+.visual-config p { margin: 4px 0; white-space: pre-line; }
+.config-section > p { padding: 4px 10px; }
+.config-field {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.config-field:last-child { border-bottom: 0; }
+.config-field small { color: var(--gold); }
+.config-field :is(input, select, textarea) { min-width: 0; max-width: 100%; background: var(--canvas); }
+.config-field textarea { min-height: 6em; resize: vertical; }
+.config-switch { display: flex; gap: 7px; align-items: center; justify-self: end; border: 0; background: transparent; box-shadow: none; }
+.config-switch::before { content: ""; width: 30px; height: 17px; border-radius: 12px; background: radial-gradient(circle at 9px, white 5px, transparent 6px), var(--line); }
+.config-switch[aria-checked="true"]::before { background: radial-gradient(circle at 21px, var(--canvas) 5px, transparent 6px), var(--accent); }
+.config-list { display: grid; gap: 5px; min-width: 0; }
+.config-list > div, .config-number { display: flex; gap: 5px; min-width: 0; }
+.config-list > div > :first-child, .config-number input { flex: 1; }
+.config-number input[type="range"] + input { flex: 0 1 85px; }
+@container (max-width: 500px) {
+  .config-field { grid-template-columns: minmax(0, 1fr); }
+  .config-switch { justify-self: start; }
+}

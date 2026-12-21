@@ -48,6 +48,8 @@ export interface KubeJsInsertResult {
 
 export interface KubeJsRecipeWriteRequest {
   scriptName?: string;
+  relativePath?: string;
+  root?: "pack" | "instance";
   statements: string[];
   syncAndReload?: boolean;
   autoApply?: boolean;
@@ -135,6 +137,7 @@ export interface ConfigSpecEntry {
   file: string;
   key: string;
   defaultValue: ConfigValue;
+  allowedValues?: (string | number | boolean)[];
   liveValue?: ConfigValue;
   comment?: string;
   range?: { min: number; max: number };
@@ -312,6 +315,7 @@ export type RegistryKind = keyof RegistryEntries;
 export type RegistryEntry = RegistryEntries[RegistryKind];
 
 export type BridgeEvent =
+  | { type: "world_changed"; payload: { worldLoaded: boolean; worldGeneration?: number } }
   | { type: "reload_started"; payload: ReloadRequest }
   | { type: "reload_finished"; payload: ReloadResult }
   | {

@@ -110,7 +110,7 @@ export default function CodeEditor({ name, content, onChange, onSave, jumpLine, 
 
   useEffect(() => {
     const view = viewRef.current;
-    if (!editable && view && view.state.sliceDoc() !== content) {
+    if (view && view.state.sliceDoc() !== content) {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: content } });
     }
   }, [content, editable]);

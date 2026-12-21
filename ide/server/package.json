@@ -10,6 +10,7 @@
     "@lodestone/protocol": "workspace:*",
     "acorn": "^8.19.2",
     "acorn-walk": "^8.3.5",
+    "json5": "^2.2.3",
     "yauzl": "^3.4.0"
   },
   "devDependencies": {

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { PakkuLoader, PakkuProject, PakkuSummary, PakkuSyncResult, WorkspaceConfig } from "@lodestone/protocol";
+import { instanceRelativePath } from "./files";
 import { dataDir, object, readJson, string, writeJson } from "./local-json";
 
 const platforms = ["modrinth", "curseforge"];
@@ -367,6 +368,21 @@ function overridePaths(packPath: string, instancePath: string) {
     throw new Error("Use separate pack and instance folders outside the overrides folder.");
   }
   return { sources, target };
+}
+
+// Sync only copies files. Keep deletions pending until the instance copy is gone.
+export function overrideApplied(instancePath: string, path: string, deleted: boolean) {
+  const relativePath = instanceRelativePath(path);
+  if (relativePath === path) return false;
+  if (!deleted) return true;
+  let target = instancePath;
+  for (const part of relativePath.split("/")) {
+    target = join(target, part);
+    const stat = lstatSync(target, { throwIfNoEntry: false });
+    if (!stat) return true;
+    if (!stat.isDirectory()) return false;
+  }
+  return false;
 }
 
 export function syncOverrides({ packPath, instancePath }: Pick<WorkspaceConfig, "packPath" | "instancePath">) {

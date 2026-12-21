@@ -186,7 +186,8 @@ final class BridgeHttpServer {
                         respond(context, HttpResponseStatus.OK, Map.of("ok", true,
                                 "protocolVersion", LodestoneBridge.PROTOCOL_VERSION,
                                 "minecraftVersion", LodestoneBridge.MINECRAFT_VERSION,
-                                "loader", loader, "worldLoaded", LodestoneBridge.server != null));
+                                "loader", loader, "worldLoaded", LodestoneBridge.server != null,
+                                "worldGeneration", LodestoneBridge.worldGeneration()));
                     }
                 }
                 case "/api/snapshot" -> {
@@ -523,7 +524,9 @@ final class BridgeHttpServer {
         };
         return reload.handleAsync((unused, error) -> {
             try {
-                var errors = error == null ? List.<String>of() : List.of(reportError(error));
+                var cause = error instanceof CompletionException ? error.getCause() : error;
+                var errors = cause instanceof ScriptReloadFailure failure ? failure.errors
+                        : error == null ? List.<String>of() : List.of(reportError(error));
                 var result = new ReloadResult(request.requestId(), request.scope(), errors.isEmpty(), errors);
                 broadcast("reload_finished", result);
                 return result;
@@ -557,7 +560,7 @@ final class BridgeHttpServer {
         var server = LodestoneBridge.server;
         return reloadBaseline().thenCompose(before -> {
             CompletableFuture<?> scripts = kubejs && server != null
-                    ? onThread(server, () -> LodestoneBridge.server == server && runKubeJsReload(server, "client_scripts"))
+                    ? onThread(server, () -> runKubeJsReload(server, "client_scripts"))
                     : CompletableFuture.completedFuture(null);
             return scripts.thenCompose(unused -> onThread(client.executor(), client.reload()))
                     .thenCompose(future -> future).thenCompose(unused -> diffAfterReload(before));
@@ -565,8 +568,23 @@ final class BridgeHttpServer {
     }
 
     private boolean runKubeJsReload(MinecraftServer server, String scripts) {
-        return server.getCommands().getDispatcher().getRoot().getChild("kubejs") != null
-                && runCommand(server, "kubejs reload " + scripts).ok();
+        if (server.getCommands().getDispatcher().getRoot().getChild("kubejs") == null) {
+            return false;
+        }
+        var result = runCommand(server, "kubejs reload " + scripts);
+        if (!result.ok()) {
+            throw new ScriptReloadFailure(result);
+        }
+        return true;
+    }
+
+    private static final class ScriptReloadFailure extends RuntimeException {
+        private final List<String> errors;
+
+        ScriptReloadFailure(CommandResult result) {
+            super("Command failed: " + result.command());
+            errors = result.output().isEmpty() ? List.of(getMessage()) : result.output();
+        }
     }
 
     private CompletableFuture<BridgeSnapshot> reloadBaseline() {
@@ -626,6 +644,10 @@ final class BridgeHttpServer {
         String message = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
         broadcast("log_error", Map.of("message", message));
         return message;
+    }
+
+    void worldChanged(boolean loaded) {
+        broadcast("world_changed", Map.of("worldLoaded", loaded, "worldGeneration", LodestoneBridge.worldGeneration()));
     }
 
     private void broadcast(String type, Object payload) {

@@ -1,6 +1,6 @@
-import { closeSync, openSync, readFileSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import type { AssetSetupStatus, BlockModelElement, BlockModelFace, DetectedMinecraftJar, ResolvedBlockModel, WorkspaceConfig } from "@lodestone/protocol";
 import { object, string } from "./local-json";
@@ -14,7 +14,7 @@ function readBytes(fd: number, position: number, length: number) {
   const bytes = Buffer.alloc(length);
   for (let offset = 0; offset < length;) {
     const read = readSync(fd, bytes, offset, length - offset, position + offset);
-    if (!read) throw new Error("Unexpected end of ZIP file.");
+    if (!read) throw new Error("Unexpected end of file.");
     offset += read;
   }
   return bytes;
@@ -238,10 +238,32 @@ export function workspaceResourceLayers({ packPath, instancePath, minecraftJarPa
   return layers;
 }
 
-function directorySource(root: string): AssetSource {
+function directorySource(workspace: WorkspaceConfig, directory: string): AssetSource {
+  const root = [workspace.packPath, workspace.instancePath].find((path) => {
+    if (!path) return false;
+    const suffix = relative(path, directory);
+    return !isAbsolute(suffix) && suffix !== ".." && !suffix.startsWith(".." + sep);
+  });
+  const prefix = root && relative(root, directory).split(sep).filter(Boolean);
   return (name) => {
     try {
-      return readFileSync(join(root, name));
+      if (!root || !prefix) return;
+      let path = root;
+      if (!lstatSync(path).isDirectory()) return;
+      for (const part of [...prefix, ...name.split("/")]) {
+        if (!part || part === "." || part === ".." || /[\\:]/.test(part)) return;
+        path = join(path, part);
+        const stat = lstatSync(path);
+        if (stat.isSymbolicLink() || !(stat.isDirectory() || stat.isFile())) return;
+      }
+      const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      try {
+        const stat = fstatSync(fd);
+        if (!stat.isFile() || stat.size > 16 * 1024 * 1024) return;
+        return readBytes(fd, 0, stat.size);
+      } finally {
+        closeSync(fd);
+      }
     } catch {
       return undefined;
     }
@@ -251,7 +273,7 @@ function directorySource(root: string): AssetSource {
 function* assetSources(workspace: WorkspaceConfig) {
   const { instancePath, minecraftJarPath } = workspace;
   for (const layer of workspaceResourceLayers(workspace)) {
-    if (layer.assets) yield layer.archive ? zipSource(layer.path) : directorySource(layer.path);
+    if (layer.assets) yield layer.archive ? zipSource(layer.path) : directorySource(workspace, layer.path);
   }
   if (instancePath) {
     const mods = join(instancePath, "mods");

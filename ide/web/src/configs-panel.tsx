@@ -4,6 +4,10 @@ import type { ConfigSpecEntry, Snapshot, WorkspaceConfigFile } from "@lodestone/
 const sides = ["All", "Common", "Client"] as const;
 const emptySpecs: ConfigSpecEntry[] = [];
 
+export function configPath(path: string) {
+  return path.replaceAll("\\", "/").replace(/^(?:.*\/)?(?:defaultconfigs|config)\//, "");
+}
+
 function modified(entry: ConfigSpecEntry) {
   return entry.liveValue !== undefined && JSON.stringify(entry.liveValue) !== JSON.stringify(entry.defaultValue);
 }
@@ -113,7 +117,7 @@ export function ConfigSpecView({ modId, name, specs, files, openFile }: {
     </div>
     {!groups.size && <p>No matching config specs.</p>}
     {[...groups].map(([path, entries]) => {
-      const filePath = path.replaceAll("\\", "/").replace(/^config\//, "");
+      const filePath = configPath(path);
       const matches = files.filter(({ folder, name: fileName }) => (folder ? `${folder}/${fileName}` : fileName) === filePath);
       const override = matches.find(({ side }) => side === (filePath.endsWith("-client.toml") ? "client" : "common")) ?? matches[0];
       return <section className="config-spec-group" key={path}>

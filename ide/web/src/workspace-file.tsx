@@ -1,6 +1,8 @@
 import { lazy, Suspense, useRef, useState } from "react";
 
-import type { KubeJsLogError, KubeJsScriptBucket, KubeJsScriptEntry, ReloadScope } from "@lodestone/protocol";
+import { parseConfigDocument } from "./config-parser";
+import { VisualConfigEditor } from "./visual-config-editor";
+import type { ConfigSpecEntry, KubeJsLogError, KubeJsScriptBucket, KubeJsScriptEntry, ReloadScope } from "@lodestone/protocol";
 import { postJson } from "./api";
 import { Scope } from "./editor";
 
@@ -24,11 +26,14 @@ const snippets: Record<KubeJsScriptBucket, Record<string, string>> = {
   },
 };
 
-export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canReload, onDirty, onSaved, jumpLine, jumpSeq, scriptErrors }: {
+export function WorkspaceFile({ specs, path, content, root, rootKind, reloadScope, canReload, onDirty, onSaved, jumpLine, jumpSeq, scriptErrors }: {
+  specs?: ConfigSpecEntry[];
   path: string; content: string; root: string; rootKind?: KubeJsScriptEntry["root"]; reloadScope?: ReloadScope;
   jumpLine?: number; jumpSeq?: number; scriptErrors?: KubeJsLogError[];
   canReload: boolean; onDirty: (dirty: boolean) => void; onSaved: (content: string) => void;
 }) {
+  const config = /\.(toml|json5?|ya?ml|properties|cfg)$/i.test(path) && !/(^|\/)kubejs\//i.test(path);
+  const [mode, setMode] = useState(() => config && parseConfigDocument(path, content).ok ? "Visual" : "Raw");
   const [original, setOriginal] = useState(content);
   const [draft, setDraft] = useState(content);
   const draftRef = useRef(content);
@@ -42,6 +47,12 @@ export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canR
   const targetLine = errorJump && errorJump.sourceSeq === jumpSeq ? errorJump.line : jumpLine;
 
   const autoApply = /(?:^|\/)kubejs\/(server_scripts|client_scripts)\/.+\.[jt]s$/i.test(path);
+
+  function change(next: string) {
+    draftRef.current = next;
+    setDraft(next);
+    onDirty(next !== original);
+  }
 
   async function save(next: string, syncAndReload?: boolean) {
     if (saving.current) return;
@@ -68,6 +79,10 @@ export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canR
     <div className="breadcrumb-bar">
       <code className="crumbs" title={path}>{path}</code>
       {rootKind && reloadScope && <Scope scope={reloadScope} />}
+      {config && <div className="pills" role="group" aria-label="Config editor mode">
+        {["Visual", "Split", "Raw"].map(option => <button key={option} aria-pressed={mode === option}
+          onClick={() => setMode(option)}>{option}</button>)}
+      </div>}
       <span role="status">{message}</span>
       <button className="primary-button" disabled={busy || draft === original} onClick={() => void save(draft)}>Save</button>
       {canReload && !autoApply && <button disabled={busy} onClick={() => void save(draft, true)}>Save and Reload</button>}
@@ -85,13 +100,12 @@ export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canR
         <span>{message}</span>
       </li>)}</ul>
     </details>}
-    <Suspense fallback={<p role="status">Loading editor…</p>}>
-      <CodeEditor name={path} content={content} jumpLine={targetLine}
-        jumpSeq={(jumpSeq ?? 0) + (errorJump?.seq ?? 0)} appendSnippet={appendSnippet} onChange={(next) => {
-        draftRef.current = next;
-        setDraft(next);
-        onDirty(next !== original);
-      }} onSave={(next) => void save(next)} />
-    </Suspense>
+    <div className="workspace-panes">
+      {mode !== "Raw" && <VisualConfigEditor filename={path} content={draft} specs={specs} onChange={change} />}
+      {mode !== "Visual" && <Suspense fallback={<p role="status">Loading editor…</p>}>
+        <CodeEditor name={path} content={draft} jumpLine={targetLine}
+          jumpSeq={(jumpSeq ?? 0) + (errorJump?.seq ?? 0)} appendSnippet={appendSnippet} onChange={change} onSave={(next) => void save(next)} />
+      </Suspense>}
+    </div>
   </section>;
 }
