@@ -332,3 +332,38 @@ export interface ProgressionGraph {
   nodes: ProgressionNode[];
   edges: ProgressionEdge[];
 }
+
+export interface GitFileChange {
+  path: string;
+  indexStatus: string;
+  workTreeStatus: string;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+}
+
+export interface GitCommitEntry {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  author: string;
+  date: string;
+}
+
+export interface GitStatusSummary {
+  workspaceRoot: string | null;
+  isRepo: boolean;
+  branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  branches: string[];
+  files: GitFileChange[];
+  commits: GitCommitEntry[];
+}
+
+export interface GitDiffResult {
+  path: string;
+  staged: boolean;
+  diff: string;
+}

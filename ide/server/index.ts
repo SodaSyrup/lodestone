@@ -15,6 +15,7 @@ import { progression } from "./progression";
 import { fileReloadScope, readWorkspaceFile, separatePack, workspaceRoot, writeWorkspaceFile } from "./files";
 import { WorkspaceWatcher } from "./watcher";
 import { analyzeOverlay, reconcileOverlay } from "./overlay";
+import { gitAction, gitDiff, gitStatus } from "./git";
 import { launchPrism, runPakku } from "./cli";
 import { assetSetupStatus, resolveIcon, resolveTexture, validateMinecraftJar } from "./assets";
 
@@ -137,6 +138,9 @@ function png(bytes: Uint8Array | undefined, error: string) {
 async function post(request: Request, path: string) {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return failure("Expected a JSON object.");
+  if (/^\/api\/git\/(init|stage|unstage|discard|commit|checkout|remote)$/.test(path)) {
+    return Response.json(await gitAction(workspace, path.slice("/api/git/".length), body, cliOutput));
+  }
   if (path === "/api/assets/jar") {
     const input = string(body.minecraftJarPath);
     if (!input || input.includes("\0")) return failure("Enter a valid path to a Minecraft client JAR.");
@@ -298,7 +302,7 @@ const server = Bun.serve({
     }
     if (request.method === "POST") {
       try {
-        if (url.pathname.startsWith("/api/cli/") || url.pathname === "/api/reload" || url.pathname === "/api/file") {
+        if (url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/reload" || url.pathname === "/api/file") {
           server.timeout(request, 0);
         }
         return await post(request, url.pathname);
@@ -315,6 +319,8 @@ const server = Bun.serve({
       return new Response("WebSocket upgrade required", { status: 426 });
     }
     try {
+      if (url.pathname === "/api/git/status") return Response.json(await gitStatus(workspace));
+      if (url.pathname === "/api/git/diff") return Response.json(await gitDiff(workspace, url.searchParams));
       if (url.pathname === "/api/file") return Response.json(readWorkspaceFile(workspace, url.searchParams.get("path")));
       if (url.pathname === "/api/overlay") {
         const { summary } = await overlay();

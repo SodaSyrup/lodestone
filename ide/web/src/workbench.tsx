@@ -12,6 +12,7 @@ const paths = {
   brand: "M9 1 16 5v8l-7 4-7-4V5z M2 5l7 4 7-4M9 9v8",
   explorer: "M6 4V2h7l3 3v9h-2M3 5h7l3 3v8H3z M6 10h4m-4 3h4",
   search: "M13 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0zm-1.5 3.5L16 16",
+  git: "M5 5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm8-11a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM5 5v8m8-7c0 6-8 2-8 7",
   compare: "M6 3v12m-3-9 3-3 3 3m3 9V3m-3 9 3 3 3-3",
   mods: "M3 3h5v5H3z M10 3h5v5h-5z M3 10h5v5H3z M10 10h5v5h-5z",
   progression: "M2 7h4v4H2z M12 2h4v4h-4z M12 12h4v4h-4z M6 9h3V4h3m-3 5v5h3",

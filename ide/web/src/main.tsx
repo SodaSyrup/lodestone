@@ -15,6 +15,7 @@ import { WorkspaceDialog } from "./workspace";
 import { WorkspaceFile } from "./workspace-file";
 import { Overlay } from "./overlay";
 import { BlockstateEditor } from "./blockstate-editor";
+import { GitPanel, useGit } from "./git-panel";
 import { WorldData } from "./world-data";
 import "./style.css";
 import "./registry-views.css";
@@ -31,7 +32,7 @@ interface EntryTab {
 type Panel = "pending" | "overlay" | "output" | "problems";
 const fileKey = "workspace-file";
 const compareKey = "compare";
-const toolLabels = { mods: "Mods & Audit", progression: "Progression", world: "World & Data" } as const;
+const toolLabels = { git: "Source Control", mods: "Mods & Audit", progression: "Progression", world: "World & Data" } as const;
 type ToolView = keyof typeof toolLabels;
 
 function isToolView(key: string): key is ToolView {
@@ -75,12 +76,14 @@ function App() {
   const [detailData, setDetailData] = useState<{ key: string; detail?: RegistryDetail; error?: string }>();
   const [tabState, setTabState] = useState<Record<string, { tabs: EntryTab[]; selected: string }>>({});
   const [toolTabs, setToolTabs] = useState<ToolView[]>([]);
-  const [file, setFile] = useState<{ path: string; content: string; root: string; reloadScope?: ReloadScope }>();
+  const [file, setFile] = useState<{ path: string; content: string; root: string; revision: number; reloadScope?: ReloadScope }>();
   const [fileActive, setFileActive] = useState(false);
   const [fileDirty, setFileDirty] = useState(false);
   const fileRequest = useRef(0);
   const [tool, setTool] = useState<ToolView>();
   const [workspaceRevision, setWorkspaceRevision] = useState(Date.now);
+  const git = useGit(workspaceRevision);
+  const gitCount = git.status?.files.length ?? 0;
   const [compareOpen, setCompareOpen] = useState(false);
   const [compareActive, setCompareActive] = useState(false);
   const [compareTitle, setCompareTitle] = useState("");
@@ -108,15 +111,15 @@ function App() {
   const pending = status?.pendingChanges ?? [];
   const live = status?.connection === "live";
 
-  async function openFile(path: string) {
-    if (path === file?.path) { focusTab(fileKey); return; }
+  async function openFile(path: string, refresh = false) {
+    if (path === file?.path && (!refresh || fileDirty)) { focusTab(fileKey); return; }
     if (fileDirty && !window.confirm("Discard changes to the open file?")) return;
     const request = ++fileRequest.current;
     setNotice("");
     try {
-      const next = await getJson<NonNullable<typeof file>>(`/api/file?${new URLSearchParams({ path })}`);
+      const next = await getJson<Omit<NonNullable<typeof file>, "revision">>(`/api/file?${new URLSearchParams({ path })}`);
       if (request !== fileRequest.current) return;
-      setFile(next);
+      setFile({ ...next, revision: request });
       setFileDirty(false);
       focusTab(fileKey);
     } catch (error) {
@@ -357,6 +360,7 @@ function App() {
   const compareLabel = compareTitle || (baseline && target
     ? `Compare: ${snapshotLabel(baseline)} → ${snapshotLabel(target)}` : "Compare Versions");
   const commands = [
+    { name: "Show Source Control", run: () => focusTab("git") },
     { name: "Show World & Data", run: () => focusTab("world") },
     { name: "Show Explorer", run: () => showSidebar("explorer") },
     { name: "Show Registry Search", run: () => showSidebar("search") },
@@ -399,7 +403,10 @@ function App() {
         <button aria-label={`Pending Changes (${pending.length})`} title="Pending Changes"
           aria-pressed={panelOpen && panel === "pending"} onClick={showPending}><Icon name="pending" />
           {!!pending.length && <span className="activity-count">{pending.length}</span>}</button>
-        {(Object.keys(toolLabels) as ToolView[]).map((view) => <button key={view}
+        <button aria-label={`Source Control (Git), ${gitCount} changed files`} title="Source Control (Git)"
+          aria-pressed={tool === "git"} onClick={() => focusTab("git")}><Icon name="git" />
+          {gitCount > 0 && <span className="activity-count">{gitCount}</span>}</button>
+        {(Object.keys(toolLabels) as ToolView[]).filter((view) => view !== "git").map((view) => <button key={view}
           aria-label={toolLabels[view]} title={toolLabels[view]} aria-pressed={tool === view}
           onClick={() => focusTab(view)}><Icon name={view} /></button>)}
         <button aria-label="Workspace settings" title="Workspace settings" onClick={() => setModal("bridge")}><Icon name="bridge" /></button>
@@ -451,8 +458,12 @@ function App() {
           </p></div>}
         </div>
         {file && <div className="file-document" hidden={!fileActive}>
-          <WorkspaceFile key={JSON.stringify([file.root, file.path])} {...file} canReload={live && !!file.reloadScope}
+          <WorkspaceFile key={JSON.stringify([file.root, file.path, file.revision])} {...file} canReload={live && !!file.reloadScope}
             onDirty={setFileDirty} />
+        </div>}
+        {toolTabs.includes("git") && <div className="file-document" hidden={tool !== "git"}>
+          <GitPanel key={workspaceRevision} git={git} openWorkspace={() => setModal("bridge")}
+            openFile={(path) => openFile(path, true)} showOutput={() => { setPanel("output"); setPanelOpen(true); }} />
         </div>}
         {tool === "mods" && <ModsAudit revision={revision} workspaceRevision={workspaceRevision} />}
         {tool === "world" && <WorldData snapshot={snapshot} error={snapshotError || statusError} catalog={catalog} select={select} />}
@@ -491,6 +502,12 @@ function App() {
       <span className="connection"><span className={`status-dot ${live ? "live" : ""}`} />{connection}</span>
       {status && <><span>{version}</span><span>MC {status.snapshot.minecraftVersion}
         {status.snapshot.loader && ` · ${status.snapshot.loader === "neoforge" ? "NeoForge" : "Fabric"}`}</span></>}
+      {git.status?.isRepo && <button className="git-status-button" onClick={() => focusTab("git")}
+        title={git.status.upstream ? `Source Control · ${git.status.upstream}` : "Source Control"}>
+        <Icon name="git" />{git.status.branch ?? "Detached HEAD"}
+        {git.status.ahead > 0 && <span aria-label={`${git.status.ahead} commits ahead`}>↑{git.status.ahead}</span>}
+        {git.status.behind > 0 && <span aria-label={`${git.status.behind} commits behind`}>↓{git.status.behind}</span>}
+      </button>}
       {status?.sample && <span>Sample</span>}
       <span className="status-fill" />
       {snapshot && <span className="registry-summary">{[...registryKinds, "blocks" as const].map((kind) =>

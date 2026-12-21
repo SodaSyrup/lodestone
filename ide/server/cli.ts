@@ -9,7 +9,7 @@ const pakkuActions = {
   export: { command: "export", option: /^--no-server$/, projects: false },
 };
 
-type Output = (message: string, stream: "stdout" | "stderr") => void;
+export type Output = (message: string, stream: "stdout" | "stderr") => void;
 const outputLimit = 1024 * 1024;
 
 async function readOutput(stream: ReadableStream<Uint8Array>, name: "stdout" | "stderr", output: Output) {
@@ -37,9 +37,9 @@ async function readOutput(stream: ReadableStream<Uint8Array>, name: "stdout" | "
   return collected;
 }
 
-function start(argv: string[], cwd: string, output: Output): Promise<CliActionResult> {
+export function start(argv: string[], cwd: string, output: Output, env?: Record<string, string | undefined>): Promise<CliActionResult> {
   const command = argv.join(" ");
-  const process = Bun.spawn(argv, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const process = Bun.spawn(argv, { cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   output(command, "stdout");
   return Promise.all([
     process.exited, readOutput(process.stdout, "stdout", output), readOutput(process.stderr, "stderr", output),
