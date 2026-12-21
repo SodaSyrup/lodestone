@@ -1,3 +1,4 @@
+import { fileSource, serverOnly, TargetPathBadge } from "./target-badge";
 import { useContext, useId, useMemo, useRef, useState } from "react";
 import type { KubeJsRecipeWriteRequest, KubeJsRecipeWriteResult, KubeJsSummary, RecipeEntry, RecipeIngredient, Snapshot } from "@lodestone/protocol";
 import { postJson } from "./api";
@@ -84,6 +85,7 @@ function replacementFilter(value: string) {
 interface WizardProps {
   catalog: VisualCatalog;
   snapshot?: Snapshot;
+  separateInstance: boolean;
   kubeJs?: KubeJsSummary;
   initial?: RecipeEntry;
   outputItem?: string;
@@ -91,7 +93,7 @@ interface WizardProps {
   openScript: (file: KubeJsFile) => void;
 }
 
-export function RecipeWizard({ catalog, snapshot, kubeJs, initial, outputItem, onSaved, openScript }: WizardProps) {
+export function RecipeWizard({ separateInstance, catalog, snapshot, kubeJs, initial, outputItem, onSaved, openScript }: WizardProps) {
   const revision = useContext(AssetRevision);
   const id = useId();
   const initialMode = startingMode(initial);
@@ -190,6 +192,11 @@ export function RecipeWizard({ catalog, snapshot, kubeJs, initial, outputItem, o
 
   const scripts = kubeJs?.scripts.filter((script) => script.bucket === "server_scripts") ?? [];
   const selectedScript = scripts.find(({ root, relativePath }) => scriptName === `${root}: ${relativePath}`);
+  const filename = (scriptName.trim() || "recipes.js").replace(/\.js$/i, "") + ".js";
+  const existing = selectedScript ?? scripts.find(script => script.relativePath.endsWith(`/kubejs/server_scripts/${filename}`)
+    || script.relativePath === `kubejs/server_scripts/${filename}`);
+  const target = existing ?? kubeJs?.recipeTarget;
+  const targetPath = target && ("relativePath" in target ? target.relativePath : `${target.folder}/server_scripts/${filename}`);
   const crafting = mode === "shaped" || mode === "shapeless";
   const container = crafting ? "crafting_table" : mode === "cooking" ? station.station : mode === "smithing" ? "smithing" : undefined;
 
@@ -349,8 +356,10 @@ export function RecipeWizard({ catalog, snapshot, kubeJs, initial, outputItem, o
         <input value={scriptName} placeholder="recipes.js" list={`${id}-scripts`}
           onChange={(event) => setScriptName(event.target.value)} />
       </label>
-      <datalist id={`${id}-scripts`}>{scripts.map(({ root, relativePath }) =>
-        <option key={`${root}:${relativePath}`} value={`${root}: ${relativePath}`} />)}</datalist>
+      <datalist id={`${id}-scripts`}>{scripts.map(({ root, relativePath, overrideSide }) =>
+        <option key={`${root}:${relativePath}`} value={`${root}: ${relativePath}`} label={overrideSide ?? root} />)}</datalist>
+      {target && targetPath && <TargetPathBadge source={fileSource(targetPath, target.root === "instance")}
+        path={targetPath} mirrored={separateInstance && target.root === "pack" && !serverOnly(targetPath)} />}
       <button className="primary-button" disabled={busy || !preview} onClick={() => void save()}>Add to KubeJS Script</button>
     </div>
     {error && <p role="alert">{error}</p>}

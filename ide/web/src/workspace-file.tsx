@@ -1,3 +1,4 @@
+import { fileSource, instancePathFor, serverOnly, TargetPathBadge } from "./target-badge";
 import { lazy, Suspense, useRef, useState } from "react";
 
 import { parseConfigDocument } from "./config-parser";
@@ -26,12 +27,15 @@ const snippets: Record<KubeJsScriptBucket, Record<string, string>> = {
   },
 };
 
-export function WorkspaceFile({ specs, path, content, root, rootKind, reloadScope, canReload, onDirty, onSaved, jumpLine, jumpSeq, scriptErrors }: {
+export function WorkspaceFile({ separateInstance, instanceOnly, specs, path, content, root, rootKind, reloadScope, canReload, onDirty, onSaved, jumpLine, jumpSeq, scriptErrors }: {
+  separateInstance: boolean; instanceOnly: boolean;
   specs?: ConfigSpecEntry[];
   path: string; content: string; root: string; rootKind?: KubeJsScriptEntry["root"]; reloadScope?: ReloadScope;
   jumpLine?: number; jumpSeq?: number; scriptErrors?: KubeJsLogError[];
   canReload: boolean; onDirty: (dirty: boolean) => void; onSaved: (content: string) => void;
 }) {
+  const instance = rootKind === "instance" || (!rootKind && instanceOnly);
+  const destination = instancePathFor(path);
   const config = /\.(toml|json5?|ya?ml|properties|cfg)$/i.test(path) && !/(^|\/)kubejs\//i.test(path);
   const [mode, setMode] = useState(() => config && parseConfigDocument(path, content).ok ? "Visual" : "Raw");
   const [original, setOriginal] = useState(content);
@@ -77,7 +81,8 @@ export function WorkspaceFile({ specs, path, content, root, rootKind, reloadScop
 
   return <section className="editor-document workspace-file" aria-label="Workspace file editor">
     <div className="breadcrumb-bar">
-      <code className="crumbs" title={path}>{path}</code>
+      <TargetPathBadge source={fileSource(path, instance)} path={path}
+        mirrored={!serverOnly(path) && separateInstance && !instance && (destination !== path || path.startsWith("kubejs/") || path === "config/item_obliterator.json5")} />
       {rootKind && reloadScope && <Scope scope={reloadScope} />}
       {config && <div className="pills" role="group" aria-label="Config editor mode">
         {["Visual", "Split", "Raw"].map(option => <button key={option} aria-pressed={mode === option}
@@ -85,7 +90,7 @@ export function WorkspaceFile({ specs, path, content, root, rootKind, reloadScop
       </div>}
       <span role="status">{message}</span>
       <button className="primary-button" disabled={busy || draft === original} onClick={() => void save(draft)}>Save</button>
-      {canReload && !autoApply && <button disabled={busy} onClick={() => void save(draft, true)}>Save and Reload</button>}
+      {canReload && !serverOnly(path) && !autoApply && <button disabled={busy} onClick={() => void save(draft, true)}>Save and Reload</button>}
     </div>
     {bucket && <div className="kubejs-snippets" role="group" aria-label="KubeJS Snippets">
       <strong>KubeJS Snippets</strong>

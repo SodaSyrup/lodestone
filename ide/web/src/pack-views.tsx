@@ -932,6 +932,7 @@ export function Progression({ canEdit, state, catalog, select, obliterator, hide
         {progressionModes.map((mode) => <button key={mode} type="button" aria-pressed={state.mode === mode}
           onClick={() => state.setMode(mode)}>{mode}</button>)}
       </div>
+      <span className="progression-storage">Stages &amp; milestones saved in .lodestone/pack-meta.json</span>
     </div>
     {state.saveError && <p className="graph-message pack-error" role="alert">{state.saveError}</p>}
     {state.mode !== "Crafting Tree" ? <GearView state={state} catalog={catalog} jump={jump} obliterator={obliterator}

@@ -18,7 +18,7 @@ import { cachedPlatformUpdates, checkPlatformUpdates, getModrinthIcons, getModri
 import { loadEquipmentStages, loadMilestones, loadNotes, saveEquipmentStage, saveMilestone, saveNote } from "./pack-meta";
 import { modAudit } from "./audit";
 import { equipmentProgression, progression } from "./progression";
-import { fileReloadScope, instanceRelativePath, mirrorPackFileToInstance, isIgnored, isWorkspaceDirectory, readWorkspaceFile, separatePack, workspaceRoot, writeWorkspaceFile } from "./files";
+import { overrideFolders, fileReloadScope, instanceRelativePath, mirrorPackFileToInstance, isIgnored, isWorkspaceDirectory, readWorkspaceFile, separatePack, workspaceRoot, writeWorkspaceFile } from "./files";
 import { createKubeJsScript, findKubeJsReferences, insertKubeJsSnippet, kubeJsScriptFile, kubeJsSummary, writeKubeJsRecipeStatements } from "./kubejs";
 import { obliteratorFileWorkspace, obliteratorSummary, saveObliteratorConfig, syncObliteratorToInstance, toggleObliteratorEntry } from "./obliterator";
 import { classifyReloadScope } from "./reload-scope";
@@ -80,10 +80,7 @@ if (initialRoot && (saved === undefined || readJson(workspaceDataPath(initialRoo
 }
 
 const packConfigFolders = [
-  [".pakku/overrides/config", "common"],
-  [".pakku/client-overrides/config", "client"],
-  ["overrides/config", "common"],
-  ["client-overrides/config", "client"],
+  ...overrideFolders.map(([folder, side]) => [`${folder}/config`, side] as const),
   ["config", "common"],
 ] as const;
 
@@ -580,7 +577,9 @@ async function post(request: Request, path: string) {
   }
   if (path === "/api/kubejs/script") {
     try {
-      return Response.json(createKubeJsScript(workspace, body), { status: 201 });
+      const script = createKubeJsScript(workspace, body);
+      if (script.root === "pack") mirrorPackFileToInstance(workspace, script.relativePath, instanceRelativePath(script.relativePath));
+      return Response.json(script, { status: 201 });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") return failure("A script with this name already exists.", 409);
       throw error;

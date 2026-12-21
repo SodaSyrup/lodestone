@@ -208,7 +208,8 @@ function App() {
   const hasTabs = !!(workspace.tabs.length || openFiles.length || documents.length);
   const { packPath, instancePath } = workspaceConfig ?? {};
   const fileWorkspace = JSON.stringify([packPath, instancePath]);
-  const handbook = useHandbook(fileWorkspace, revision);
+  const separateInstance = !!(packPath && instancePath && packPath !== instancePath);
+  const handbook = useHandbook(fileWorkspace, revision, separateInstance, setNotice);
   useEffect(() => {
     fileRequest.current++;
     pendingFiles.current.clear();
@@ -317,7 +318,7 @@ function App() {
       const key = workspaceFileKey(fileWorkspace, result.relativePath, result.root);
       const hasDraft = currentFiles.current.some((tab) => tab.key === key && tab.dirty);
       const opened = await openFile(result.relativePath, true, result.root, hasDraft ? undefined : result.line);
-      const filename = result.relativePath.split("/").at(-1);
+      const filename = result.relativePath;
       const savedMessage = hasDraft
         ? `KubeJS snippet saved to ${filename} on disk. The open draft has unsaved changes.`
         : `KubeJS snippet saved to ${filename}.`;
@@ -942,7 +943,7 @@ function App() {
         {visitedViews.includes("obliterator") && <div className="sidebar-view" hidden={sidebarView !== "obliterator"}>
           <ObliteratorSidebar key={workspaceRevision} state={obliterator} catalog={catalog} select={select}
             open={openObliterator} canCreate={!!(packPath || instancePath)}
-            canSync={!!(packPath && instancePath && packPath !== instancePath)} />
+            canSync={separateInstance} />
         </div>}
         {visitedViews.includes("world") && <div className="sidebar-view" hidden={sidebarView !== "world"}>
           <WorldSidebar snapshot={snapshot} packs={packContent?.packs} packError={packContentError} error={snapshotError || statusError} open={(selection) =>
@@ -988,7 +989,7 @@ function App() {
           </p></div>}
         </div>
         {openFiles.map(({ key, ...file }) => <div key={key} className="file-document" hidden={key !== activeFileKey}>
-          <WorkspaceFile key={file.revision} {...file} canReload={live && (file.reloadScope === "SERVER_DATA" || file.reloadScope === "CLIENT_ASSETS")}
+          <WorkspaceFile separateInstance={separateInstance} instanceOnly={!packPath} key={file.revision} {...file} canReload={live && (file.reloadScope === "SERVER_DATA" || file.reloadScope === "CLIENT_ASSETS")}
             specs={snapshot?.configSpecs?.filter(spec => configPath(spec.file) === configPath(file.path))}
             scriptErrors={scriptErrors(file)} onDirty={(dirty) => {
               if (currentFiles.current.some((tab) => tab.key === key && tab.revision === file.revision && tab.dirty !== dirty)) {
@@ -1002,7 +1003,7 @@ function App() {
             }} />
         </div>)}
         {documents.map((tab) => tab.kind === "recipe-wizard" && <div key={tab.key} className="file-document" hidden={tab.key !== editor?.key}>
-          <RecipeWizard catalog={catalog} snapshot={snapshot} kubeJs={kubeJs}
+          <RecipeWizard separateInstance={separateInstance} catalog={catalog} snapshot={snapshot} kubeJs={kubeJs}
             initial={tab.initial} outputItem={tab.outputItem} openScript={openKubeJsFile}
             onSaved={() => setKubeJsRevision((value) => value + 1)} />
         </div>)}

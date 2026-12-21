@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ConfigSpecEntry, Snapshot, WorkspaceConfigFile } from "@lodestone/protocol";
 
-const sides = ["All", "Common", "Client"] as const;
+const sides = ["All", "Common", "Client", "Server"] as const;
 const emptySpecs: ConfigSpecEntry[] = [];
 
 export function configPath(path: string) {
@@ -78,7 +78,7 @@ export function ConfigsSidebar({ files, snapshot, active, error, openFile, openM
           <div className="config-folder">{folder}</div>
           {entries.map((file) => <button className="tree-entry config-file" key={file.relativePath} title={file.relativePath}
             aria-current={file.relativePath === active?.relativePath && file.rootKind === active.rootKind ? "true" : undefined}
-            onClick={() => openFile(file)}><span>{file.name}</span><small>{file.side}</small></button>)}
+            onClick={() => openFile(file)}><span>{file.name}</span><small className={`override-side ${file.side}`}>{file.side}</small></button>)}
         </section>)}
       </> : <>
         {!mods.size && <p className="pane-message">No matching live specs.</p>}

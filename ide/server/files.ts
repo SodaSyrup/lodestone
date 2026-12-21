@@ -95,15 +95,27 @@ export function writeWorkspaceFile(workspace: WorkspaceConfig, path: unknown, co
   }
 }
 
-export const overridePrefixes = [".pakku/overrides/", ".pakku/client-overrides/", "overrides/", "client-overrides/"];
+export const overrideFolders = [
+  [".pakku/overrides", "common"], [".pakku/client-overrides", "client"], [".pakku/server-overrides", "server"],
+  ["overrides", "common"], ["client-overrides", "client"], ["server-overrides", "server"],
+] as const;
+export const overridePrefixes = overrideFolders.map(([folder]) => folder + "/");
 
-export function instanceRelativePath(path: string) {
+export function serverOnly(path: string) {
+  return /^(?:\.pakku\/)?server-overrides\//.test(path.replaceAll("\\", "/"));
+}
+
+export function overrideRelativePath(path: string) {
   const prefix = overridePrefixes.find((prefix) => path.startsWith(prefix));
   return prefix ? path.slice(prefix.length) : path;
 }
 
+export function instanceRelativePath(path: string) {
+  return serverOnly(path) ? path : overrideRelativePath(path);
+}
+
 export function mirrorPackFileToInstance(workspace: WorkspaceConfig, path: string, destination?: string) {
-  if (!separatePack(workspace)) return;
+  if (serverOnly(path) || !separatePack(workspace)) return;
   const relativePath = destination ?? instanceRelativePath(path);
   if (!destination && relativePath === path) return;
 

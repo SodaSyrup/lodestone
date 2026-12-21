@@ -1,7 +1,7 @@
 import { realpathSync, lstatSync, watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
 import type { PendingChange, ReloadScope } from "@lodestone/protocol";
-import { instanceRelativePath, overridePrefixes, isIgnored, isWorkspaceDirectory, workspaceFiles } from "./files";
+import { overrideRelativePath, overridePrefixes, isIgnored, isWorkspaceDirectory, workspaceFiles } from "./files";
 import { classifyReloadScope } from "./reload-scope";
 
 function signature(root: string, path: string) {
@@ -15,7 +15,7 @@ const manifests = ["pakku.json", "pakku-lock.json"];
 function relevantEvent(file: string) {
   if (isIgnored(file)) return false;
   const path = file.replaceAll("\\", "/");
-  const [first] = instanceRelativePath(path).split("/");
+  const [first] = overrideRelativePath(path).split("/");
   return watchedFolders.includes(first) || manifests.includes(first) ||
     overridePrefixes.some((prefix) => prefix.startsWith(path + "/"));
 }
@@ -75,7 +75,7 @@ export class WorkspaceWatcher {
         const folder = prefix + name;
         if (!isWorkspaceDirectory(root, folder)) continue;
         for (const path of workspaceFiles(root, folder)) {
-          if (!classifyReloadScope(instanceRelativePath(path))) continue;
+          if (!classifyReloadScope(overrideRelativePath(path))) continue;
           const value = signature(root, path);
           if (value) current.set(path, value);
         }
@@ -92,7 +92,7 @@ export class WorkspaceWatcher {
     this.current = this.scan();
     this.pending.clear();
     for (const path of new Set([...this.baseline.keys(), ...this.current.keys()])) {
-      const scope = classifyReloadScope(instanceRelativePath(path));
+      const scope = classifyReloadScope(overrideRelativePath(path));
       if (scope && this.baseline.get(path) !== this.current.get(path)) this.pending.set(path, scope);
     }
   }

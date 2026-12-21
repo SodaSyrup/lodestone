@@ -333,7 +333,7 @@ body.dragging-splitter-h * { cursor: row-resize !important; }
 .status-bar { display: flex; align-items: center; gap: 12px; padding: 0 9px; border-top: 1px solid var(--line); background: var(--card); color: #b7c5d7; white-space: nowrap; font: 11px var(--mono); overflow: hidden; }
 .connection { display: flex; align-items: center; gap: 5px; }
 .status-fill { flex: 1; }
-.notice { position: fixed; right: 10px; bottom: 34px; z-index: 8; display: flex; align-items: center; gap: 8px; max-width: min(460px, 90vw); padding: 6px 8px; background: var(--raised); border: 1px solid var(--line); box-shadow: 0 4px 12px #0008; }
+.notice { position: fixed; overflow-wrap: anywhere; right: 10px; bottom: 34px; z-index: 8; display: flex; align-items: center; gap: 8px; max-width: min(460px, 90vw); padding: 6px 8px; background: var(--raised); border: 1px solid var(--line); box-shadow: 0 4px 12px #0008; }
 dialog { width: min(92vw, 430px); color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 2px; padding: 12px; }
 dialog::backdrop { background: #05080dbb; }
 dialog form, dialog label { display: grid; gap: 8px; }
@@ -632,7 +632,6 @@ dialog form, dialog label { display: grid; gap: 8px; }
 .file-document[hidden] { display: none; }
 .workspace-file { flex: 1; }
 .workspace-file .breadcrumb-bar { gap: 8px; }
-.workspace-file .crumbs { margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .open-workspace-file { display: flex; gap: 8px; margin: 8px 12px; }
 .open-workspace-file input { min-width: 0; width: min(360px, 70%); }
 .version-changes { list-style: none; padding: 0; }
@@ -1478,3 +1477,51 @@ dialog form, dialog label { display: grid; gap: 8px; }
 }
 .handbook-book-reqs > div > span { min-width: 0; }
 .handbook-book-reqs span button:not(.slot) { max-width: 100%; padding: 0; overflow-wrap: anywhere; }
+
+.target-path-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.target-path-bar > code, .target-source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.target-path-bar > code { min-width: 0; font: 11px/1.5 var(--mono); }
+.target-source, .target-mirror, .progression-storage {
+  background: var(--raised);
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+}
+.target-source { max-width: 42%; flex: none; font-weight: 600; color: #dce1ec; }
+.target-mirror { flex: none; color: #76e4aa; background: var(--active); white-space: nowrap; }
+.progression-storage { color: var(--muted); }
+.recipe-wizard-save .target-path-bar { flex-basis: 230px; align-self: center; }
+.handbook-sidebar .target-path-bar, .obliterator-sidebar .target-path-bar { flex-wrap: wrap; }
+.handbook-sidebar .target-path-bar > code, .obliterator-sidebar .target-path-bar > code {
+  order: 1;
+  flex-basis: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.script-sides { padding: 0 8px 6px; flex-wrap: wrap; }
+.script-root { display: flex; align-items: center; gap: 6px; padding: 2px 10px; }
+.script-path { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.override-side {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 9px;
+  font-size: 11px;
+  color: var(--muted);
+  background: #8798ae20;
+  white-space: nowrap;
+}
+.override-side.client { color: #78d6fa; background: #33bbee1c; }
+.override-side.server { color: #ffc471; background: #ffac3220; }

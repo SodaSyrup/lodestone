@@ -98,6 +98,7 @@ export function handbookSummary(workspace: WorkspaceConfig, mods?: ModEntry[]): 
       baseRelativeDir: prefix + "kubejs/data/kubejs/traveller_entries" };
   }
   return { detected: modInstalled || !!location?.exists || !!entries.size, modInstalled, config,
+    configTarget: location && { relativePath: location.relativePath, rootKind: location.rootKind },
     configPath: location?.exists ? location.relativePath : null, entries: [...entries.values()],
     advancements: [...advancements].sort(), defaultTarget };
 }

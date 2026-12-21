@@ -1,3 +1,4 @@
+import { fileSource, TargetPathBadge } from "./target-badge";
 import { handbookClasses, handbookRequirements, parseHandbookEntry, supportsAmount, withHandbookRequirements } from "@lodestone/protocol";
 import { useEffect, useState } from "react";
 import type { HandbookConfig, HandbookEntry, HandbookEntryData, HandbookRequirement, HandbookSummary, Snapshot } from "@lodestone/protocol";
@@ -12,7 +13,7 @@ function parse(text: string): HandbookEntryData {
   return parseHandbookEntry(JSON.parse(text));
 }
 
-export function useHandbook(workspaceRevision: string, revision: number) {
+export function useHandbook(workspaceRevision: string, revision: number, separateInstance: boolean, notify: (message: string) => void) {
   const [summary, setSummary] = useState<HandbookSummary>();
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
@@ -67,6 +68,7 @@ export function useHandbook(workspaceRevision: string, revision: number) {
         const remove = action === "entry/delete";
         const result = await postJson<HandbookEntry & { reloadError?: string }>(url, remove ? { relativePath, rootKind }
           : { relativePath, rootKind, namespace, entryPath: path.join(":"), data: parse(draft.text) });
+        notify(remove ? `Deleted ${relativePath}` : `Saved ${result.relativePath}`);
         const entry = remove ? entries.find(e => e.id !== draft.id) : result;
         setDraft(entry && { entry, id: entry.id, text: format(entry.data) });
         setConfirm(false);
@@ -80,7 +82,7 @@ export function useHandbook(workspaceRevision: string, revision: number) {
     }
   }
 
-  return { summary, entries, draft, setDraft, select, dirty, busy, error, setError, write, json, setJson, confirm, setConfirm };
+  return { separateInstance, summary, entries, draft, setDraft, select, dirty, busy, error, setError, write, json, setJson, confirm, setConfirm };
 }
 
 type Book = ReturnType<typeof useHandbook>;
@@ -121,6 +123,9 @@ export function HandbookSidebar({ book, open }: Props) {
     {book.error && <p role="alert">{book.error}</p>}
     {summary && <fieldset disabled={busy || !summary.defaultTarget}>
       <legend>Mod Config</legend>
+      {summary.configTarget && <TargetPathBadge path={summary.configPath ?? summary.configTarget.relativePath}
+        source={fileSource(summary.configTarget.relativePath, summary.configTarget.rootKind === "instance")}
+        mirrored={book.separateInstance && summary.configTarget.rootKind === "pack"} />}
       {(["loadDefaultEntries", "hideLockedCategories"] as const).map(key => <label key={key}>
         <input type="checkbox" role="switch" checked={summary.config[key]}
           onChange={e => book.write("config", { ...summary.config, [key]: e.target.checked })} />
@@ -169,6 +174,10 @@ export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { 
     <button disabled={!summary?.defaultTarget} onClick={() => open(undefined, true)}>+ New Entry</button>
     {entries[0] && <button onClick={() => open(entries[0])}>Open first entry</button>}
   </div>;
+  const target = draft.entry ?? summary?.defaultTarget;
+  const [namespace, ...parts] = draft.id.split(":");
+  const base = summary?.defaultTarget?.baseRelativeDir.split("/").slice(0, -2).join("/");
+  const path = draft.entry?.relativePath ?? `${base}/${namespace}/traveller_entries/${parts.join(":") || "<entry>"}.json`;
   const data: HandbookEntryData = json ? draft.entry?.data ?? blank : JSON.parse(draft.text);
   const update = (patch: Partial<HandbookEntryData>) => book.setDraft({ ...draft, text: format({ ...data, ...patch }) });
   const rows = handbookRequirements(data);
@@ -193,6 +202,8 @@ export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { 
           {confirm ? "Confirm delete" : "Delete"}</button>}
         {confirm && <button disabled={busy} onClick={() => book.setConfirm(false)}>Cancel</button>}
       </div>
+      {target && <TargetPathBadge source={target.packName === "KubeJS" ? "KubeJS" : "OpenLoader · " + target.packName}
+        path={path} mirrored={book.separateInstance && target.rootKind === "pack"} />}
       {book.error && <p role="alert">{book.error}</p>}
       {json ? <textarea className="handbook-json" aria-label="Entry JSON" spellCheck={false} value={draft.text}
         onChange={e => book.setDraft({ ...draft, text: e.target.value })} /> :

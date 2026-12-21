@@ -1,16 +1,12 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import { parse } from "acorn";
 import { basename, join } from "node:path";
-import type { KubeJsInsertAction, KubeJsInsertResult, KubeJsLogError, KubeJsRecipeWriteResult, KubeJsReference, KubeJsScriptBucket, KubeJsSummary, WorkspaceConfig } from "@lodestone/protocol";
-import { isWorkspaceDirectory, readWorkspaceFile, separatePack, workspaceFiles, writeWorkspaceFile } from "./files";
+import type { OverrideSide, KubeJsInsertAction, KubeJsInsertResult, KubeJsLogError, KubeJsRecipeWriteResult, KubeJsReference, KubeJsScriptBucket, KubeJsSummary, WorkspaceConfig } from "@lodestone/protocol";
+import { overrideFolders, isWorkspaceDirectory, readWorkspaceFile, separatePack, workspaceFiles, writeWorkspaceFile } from "./files";
 import { classifyReloadScope } from "./reload-scope";
 
 const buckets = ["startup_scripts", "server_scripts", "client_scripts"] as const;
-const commonOverrides = ".pakku/overrides";
-const clientOverrides = [".pakku/client-overrides", "client-overrides"];
-const packFolders = [
-  `${commonOverrides}/kubejs`, `${clientOverrides[0]}/kubejs`, "overrides/kubejs", `${clientOverrides[1]}/kubejs`, "kubejs",
-];
+const packFolders = [...overrideFolders.map(([folder, side]) => [`${folder}/kubejs`, side] as const), ["kubejs", "common"] as const];
 const scriptExtension = /\.[jt]s$/i;
 const errorLimit = 50;
 const logBlockSize = 64 * 1024;
@@ -25,7 +21,7 @@ const templates = {
 };
 
 type RootKind = KubeJsSummary["rootKind"];
-type Location = { workspacePath: string; folder: string; kind: RootKind };
+type Location = { workspacePath: string; folder: string; side: OverrideSide; kind: RootKind };
 
 function detectRoots(workspace: WorkspaceConfig, rootKind?: RootKind): Location[] {
   const locations: Location[] = [];
@@ -34,26 +30,39 @@ function detectRoots(workspace: WorkspaceConfig, rootKind?: RootKind): Location[
     const path = kind === "pack" ? workspace.packPath : workspace.instancePath;
     if (!path || !lstatSync(path, { throwIfNoEntry: false })) continue;
     const workspacePath = realpathSync(path);
-    const roots = (kind === "pack" ? packFolders : ["kubejs"])
-      .filter((folder) => isWorkspaceDirectory(workspacePath, folder))
-      .map((folder) => ({ workspacePath, folder, kind }));
+    const roots = (kind === "pack" ? packFolders : [["kubejs", "instance"] as const])
+      .filter(([folder]) => isWorkspaceDirectory(workspacePath, folder))
+      .map(([folder, side]) => ({ workspacePath, folder, kind, side }));
     locations.push(...roots);
   }
   return locations;
 }
 
-function writableRoot(workspace: WorkspaceConfig, bucket: KubeJsScriptBucket, preferOverrides = true): Location {
-  const [detected] = detectRoots(workspace, workspace.packPath ? "pack" : "instance");
-  if (preferOverrides && workspace.packPath && lstatSync(workspace.packPath, { throwIfNoEntry: false })) {
-    const workspacePath = realpathSync(workspace.packPath);
-    const folders = bucket === "client_scripts" ? [...clientOverrides, commonOverrides, "overrides"] : [commonOverrides, "overrides"];
-    const parent = folders.find((folder) => isWorkspaceDirectory(workspacePath, folder));
-    if (parent) return { workspacePath, folder: `${parent}/kubejs`, kind: "pack" };
-  }
-  if (detected) return detected;
+function creationFolders(pack: string) {
+  const prefix = isWorkspaceDirectory(pack, ".pakku") ? ".pakku/" : "";
+  const plain = !prefix && !overrideFolders.some(([folder]) => isWorkspaceDirectory(pack, folder));
+  return {
+    common: plain ? "kubejs" : `${prefix}overrides/kubejs`,
+    client: `${prefix}client-overrides/kubejs`,
+    server: `${prefix}server-overrides/kubejs`,
+    defaultClient: isWorkspaceDirectory(pack, `${prefix}client-overrides`),
+  };
+}
+
+function writableRoot(workspace: WorkspaceConfig, bucket: KubeJsScriptBucket, overrideSide?: unknown): Location {
   const path = workspace.packPath ?? workspace.instancePath;
   if (!path) throw new Error("Set a pack or instance folder first.");
-  return { workspacePath: realpathSync(path), folder: "kubejs", kind: workspace.packPath ? "pack" : "instance" };
+  const workspacePath = realpathSync(path);
+  if (!workspace.packPath) {
+    if (overrideSide !== undefined) throw new Error("Select a pack to use override folders.");
+    return { workspacePath, folder: "kubejs", kind: "instance", side: "instance" };
+  }
+  const folders = creationFolders(workspacePath);
+  const side = overrideSide === undefined
+    ? bucket === "client_scripts" && folders.defaultClient ? "client" : "common"
+    : overrideSide;
+  if (side !== "common" && side !== "client" && side !== "server") throw new Error("Select an override folder.");
+  return { workspacePath, folder: folders[side], kind: "pack", side };
 }
 
 function ensureDirectories(root: string, folder: string) {
@@ -93,14 +102,14 @@ function scriptFilename(name: unknown) {
   return `${cleanName}.js`;
 }
 
-export function createKubeJsScript(workspace: WorkspaceConfig, { bucket, name, template }: Record<string, unknown>) {
+export function createKubeJsScript(workspace: WorkspaceConfig, { bucket, name, template, overrideSide }: Record<string, unknown>) {
   const scriptBucket = buckets.find((value) => value === bucket);
   if (!scriptBucket) throw new Error("Select a KubeJS script folder.");
   const filename = scriptFilename(name);
   if (typeof template !== "string" || !Object.hasOwn(templates, template)) throw new Error("Select a script template.");
   const starter = templates[template as keyof typeof templates];
   if (!(starter.buckets as readonly string[]).includes(scriptBucket)) throw new Error("Select a template for this script folder.");
-  const root = writableRoot(workspace, scriptBucket);
+  const root = writableRoot(workspace, scriptBucket, overrideSide);
   const directory = `${root.folder}/${scriptBucket}`;
   ensureDirectories(root.workspacePath, directory);
   const relativePath = `${directory}/${filename}`;
@@ -169,7 +178,7 @@ function listScripts(root: Location) {
       const path = join(root.workspacePath, relativePath);
       const stat = lstatSync(path, { throwIfNoEntry: false });
       if (stat?.isFile()) scripts.push({
-        path, relativePath, name: basename(path), bucket, reloadScope: scriptScope(bucket), root: root.kind, sizeBytes: stat.size,
+        path, relativePath, name: basename(path), bucket, reloadScope: scriptScope(bucket), root: root.kind, overrideSide: root.side, sizeBytes: stat.size,
       });
     }
   }
@@ -180,7 +189,12 @@ export function kubeJsSummary(workspace: WorkspaceConfig): KubeJsSummary {
   const roots = detectRoots(workspace);
   const [root] = roots;
   const scripts = roots.flatMap(listScripts);
-  return { detected: !!root, rootPath: root ? join(root.workspacePath, root.folder) : null,
+  const kind = workspace.packPath ? "pack" : "instance";
+  const folders = workspace.packPath ? creationFolders(workspace.packPath) : undefined;
+  const recipeTarget = workspace.packPath || workspace.instancePath
+    ? { root: kind, folder: folders?.common ?? "kubejs" } as const : undefined;
+  const detectedRoots = roots.map(({ folder, side, kind }) => ({ folder, side, rootKind: kind }));
+  return { detectedRoots, creationFolders: folders, recipeTarget, detected: !!root, rootPath: root ? join(root.workspacePath, root.folder) : null,
     rootKind: root?.kind ?? (workspace.packPath ? "pack" : "instance"), scripts, errors: logErrors(workspace.instancePath) };
 }
 
@@ -206,7 +220,7 @@ export function findKubeJsReferences(workspace: WorkspaceConfig, id: string): Ku
       const lines = content.split(/\r\n|\n|\r/);
       for (const [index, line] of lines.entries()) {
         if (!pattern.test(line)) continue;
-        references.push({ relativePath, root: root.kind, bucket, line: index + 1, preview: line.trim().slice(0, 140) });
+        references.push({ relativePath, root: root.kind, overrideSide: root.side, bucket, line: index + 1, preview: line.trim().slice(0, 140) });
         if (references.length === 50) return references;
       }
     }
@@ -295,7 +309,7 @@ export function writeKubeJsRecipeStatements(
   const existing = detectRoots(workspace).find(({ workspacePath, folder }) =>
     isWorkspaceDirectory(workspacePath, `${folder}/server_scripts`) &&
     lstatSync(join(workspacePath, folder, file), { throwIfNoEntry: false }));
-  const root = existing ?? writableRoot(workspace, "server_scripts", false);
+  const root = existing ?? writableRoot(workspace, "server_scripts");
   return writeHandlerStatements(workspace, root, file, recipeHandler, statements);
 }
 
@@ -309,7 +323,7 @@ function writeHandlerStatements(workspace: WorkspaceConfig, root: Location, file
   const fileWorkspace = { ...workspace, packPath: root.workspacePath };
   const content = created ? "" : readWorkspaceFile(fileWorkspace, relativePath).content;
   let reloadError: string | undefined;
-  if (handler === recipeHandler && root.kind === "pack" && separatePack(workspace)) {
+  if (handler === recipeHandler && root.kind === "pack" && root.side !== "server" && separatePack(workspace)) {
     const instanceFile = `kubejs/${file}`;
     try {
       const current = readWorkspaceFile({ ...workspace, packPath: null }, instanceFile);

@@ -1,3 +1,4 @@
+import { fileSource, TargetPathBadge } from "./target-badge";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ItemEntry, ObliteratorConfig, ObliteratorListKey, ObliteratorSummary, ObliteratorToggleRequest } from "@lodestone/protocol";
 import { postJson } from "./api";
@@ -173,8 +174,8 @@ export function ObliteratorSidebar({ state, catalog, select, open, canCreate, ca
     {!summary && !error && <p role="status">Loading Item Obliterator…</p>}
     {summary && <section>
       {summary.relativePath ? <>
-        <strong>{summary.rootKind === "pack" ? "Pack config" : "Instance config"}</strong>
-        <code title={summary.configPath ?? undefined}>{summary.relativePath}</code>
+        <TargetPathBadge source={fileSource(summary.relativePath, summary.rootKind === "instance")}
+          path={summary.relativePath} mirrored={canSync && summary.rootKind === "pack"} />
         <div className="obliterator-buttons">
           <button onClick={() => open(summary.relativePath!, summary.rootKind)}>Open JSON5</button>
           {canSync && summary.rootKind === "pack" && <button disabled={disabled} onClick={async () => {

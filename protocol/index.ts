@@ -9,7 +9,9 @@ export const RELOAD_SCOPES = [
 export type ReloadScope = (typeof RELOAD_SCOPES)[number];
 export type KubeJsScriptBucket = "startup_scripts" | "server_scripts" | "client_scripts";
 
+export type OverrideSide = "common" | "client" | "server" | "instance";
 export interface KubeJsScriptEntry {
+  overrideSide?: OverrideSide;
   path: string;
   relativePath: string;
   name: string;
@@ -20,6 +22,7 @@ export interface KubeJsScriptEntry {
 }
 
 export interface KubeJsReference {
+  overrideSide?: OverrideSide;
   relativePath: string;
   root: "pack" | "instance";
   bucket: KubeJsScriptBucket;
@@ -65,6 +68,9 @@ export interface KubeJsLogError {
 }
 
 export interface KubeJsSummary {
+  detectedRoots?: Array<{ folder: string; side: OverrideSide; rootKind: "pack" | "instance" }>;
+  creationFolders?: { common: string; client: string; server: string; defaultClient: boolean };
+  recipeTarget?: { root: "pack" | "instance"; folder: string };
   detected: boolean;
   rootPath: string | null;
   rootKind: "pack" | "instance";
@@ -140,7 +146,7 @@ export interface WorkspaceConfigFile {
   relativePath: string;
   name: string;
   folder: string;
-  side: "common" | "client" | "instance";
+  side: OverrideSide;
   rootKind: "pack" | "instance";
   sizeBytes: number;
 }
@@ -822,7 +828,7 @@ export interface PackContentEntry {
   id: string;
   name: string;
   source: "openloader" | "resourcepack" | "kubejs";
-  side: "common" | "client" | "instance";
+  side: OverrideSide;
   format: "folder" | "zip";
   hasData: boolean;
   hasAssets: boolean;
@@ -955,6 +961,7 @@ export interface HandbookConfig {
 }
 
 export interface HandbookSummary {
+  configTarget?: Pick<HandbookEntry, "relativePath" | "rootKind">;
   detected: boolean;
   modInstalled: boolean;
   configPath: string | null;
