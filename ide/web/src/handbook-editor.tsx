@@ -186,6 +186,7 @@ function RequirementRow({ row, index, book, snapshot, change, remove }: {
 }
 
 export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { snapshot?: Snapshot; catalog: VisualCatalog }) {
+  const [textureMissing, setTextureMissing] = useState(false);
   const [incomplete, setIncomplete] = useState(false);
   const { draft, entries, summary, busy, dirty, json, confirm } = book;
   if (!draft) return <div className="handbook-editor">
@@ -225,8 +226,11 @@ export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { 
       {book.error && <p role="alert">{book.error}</p>}
       {json ? <textarea className="handbook-json" aria-label="Entry JSON" spellCheck={false} value={draft.text}
         onChange={e => book.setDraft({ ...draft, text: e.target.value })} /> :
-        <div className="handbook-book">
-          <section>
+        <div className={textureMissing ? "handbook-book handbook-book-fallback" : "handbook-book"}>
+          <img className="handbook-texture-bg" alt="" src="/api/texture?path=travellers_handbook:gui/journal_background"
+            onError={() => setTextureMissing(true)} onLoad={() => setTextureMissing(false)} />
+          <img className="handbook-texture-overlay" alt="" src="/api/texture?path=travellers_handbook:gui/journal_overlay" />
+          <section className="handbook-page-left">
             <h3>{data.category || "Contents"}</h3>
             <div className="handbook-index">
               {groups(list, "subcategory").map(([sub, group]) => <div key={sub}>
@@ -236,18 +240,20 @@ export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { 
             </div>
             <button disabled={position <= 0} onClick={() => open(entries[position - 1])}>← Prev</button>
           </section>
-          <section key={draft.entry?.id}>
+          <section className="handbook-page-right" key={draft.entry?.id}>
             <input className="handbook-title" aria-label="Title" placeholder="Entry title" value={data.title} onChange={e => update({ title: e.target.value })} />
             {subcategory}
             <textarea aria-label="Description" placeholder={incomplete ? "Incomplete description" : "Description"}
               value={incomplete ? data.incompleteDescription ?? "" : data.description}
               onChange={e => update(incomplete ? { incompleteDescription: e.target.value || undefined } : { description: e.target.value })} />
-            <div className="handbook-goals">{rows.map((row, i) => {
+            <div className="handbook-book-reqs">{rows.map((row, i) => {
               const target = row.type === "entry" && entries.find(e => e.id === row.id);
               const label = row.displayName || (target && target.data.title) || row.id;
-              return <div key={i} title={row.id}><b>{row.mode === "goal" ? "☐ GOAL" : "🔒 LOCK"}</b>
-                {itemType(row.type) ? <><Slot catalog={catalog} ingredient={{ item: row.id }} decorative />×{row.amount ?? 1}</> : <em>{row.type}</em>}
-                {target ? <button onClick={() => open(target)}>{label}</button> : label}
+              return <div key={i} title={row.id}>
+                {itemType(row.type) && <Slot catalog={catalog} ingredient={{ item: row.id }} decorative />}
+                <span><b>{row.mode === "goal" ? "Goal" : "Lock"}</b> {row.type} {itemType(row.type) && `×${row.amount ?? 1} `}
+                  {target ? <button onClick={() => open(target)}>{label}</button> : label}
+                </span>
               </div>;
             })}</div>
             <button disabled={position < 0 || position >= entries.length - 1} onClick={() => open(entries[position + 1])}>Next →</button>
