@@ -238,6 +238,28 @@ export interface CreateVersionResult {
   status: InspectorStatus;
 }
 
+export interface ReleaseVersionRequest {
+  version: string;
+  tagName?: string;
+  targetBranch?: string;
+  mergeIntoTarget?: boolean;
+  createTag?: boolean;
+  deleteMergedBranch?: boolean;
+  freezeSnapshot?: boolean;
+  pushToOrigin?: boolean;
+}
+
+export interface ReleaseVersionResult {
+  version: string;
+  tagName?: string;
+  targetBranch?: string;
+  mergedFromBranch?: string;
+  deletedBranch?: string;
+  frozenSnapshotId?: string;
+  pushed: boolean;
+  status: InspectorStatus;
+}
+
 export interface RegistryDetail {
   entry: RegistryEntry;
   items: ItemEntry[];
@@ -515,6 +537,7 @@ export interface GitStatusSummary {
   ahead: number;
   behind: number;
   branches: string[];
+  hasUncommittedChanges?: boolean;
   files: GitFileChange[];
   commits: GitCommitEntry[];
 }

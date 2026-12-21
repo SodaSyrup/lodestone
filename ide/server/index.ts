@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import type { CreateVersionResult, InspectorEvent, InspectorStatus, ReloadRequest, RunConfig, RunConfigExecutionResult, WorkspaceConfig } from "@lodestone/protocol";
+import type { CreateVersionResult, InspectorEvent, InspectorStatus, ReleaseVersionRequest, ReleaseVersionResult, ReloadRequest, RunConfig, RunConfigExecutionResult, WorkspaceConfig } from "@lodestone/protocol";
 import { sampleChanges, sampleMods, sampleSnapshots } from "./sample";
 import { browsePath } from "./browse";
 import { BridgeClient } from "./bridge-client";
@@ -17,7 +17,7 @@ import { progression } from "./progression";
 import { fileReloadScope, readWorkspaceFile, separatePack, workspaceRoot, writeWorkspaceFile } from "./files";
 import { WorkspaceWatcher } from "./watcher";
 import { analyzeOverlay, reconcileOverlay } from "./overlay";
-import { checkoutGitBranch, GitBranchExists, gitAction, gitDiff, gitStatus, queueGitOperation, validateBranchName } from "./git";
+import { checkoutGitBranch, GitBranchExists, GitReleaseConflict, gitAction, gitDiff, gitStatus, queueGitOperation, releaseGitVersion, validateBranchName } from "./git";
 import { launchPrism, runPakku, start } from "./cli";
 import { assetSetupStatus, resolveIcon, resolveTexture, validateMinecraftJar } from "./assets";
 import { scanWorkspaceSnapshot } from "./static-scan";
@@ -240,6 +240,35 @@ async function createVersion(body: Record<string, unknown>, config: WorkspaceCon
   return Response.json(result, { status: 201 });
 }
 
+async function releaseVersion(body: Record<string, unknown>, config: WorkspaceConfig) {
+  if (config !== workspace) return failure("The workspace changed. Try again.", 409);
+  const version = typeof body.version === "string" ? body.version.trim() : "";
+  if (!version || version.length > 80 || /[\x00-\x1f]/.test(version)) {
+    return failure("Enter a version label from 1 to 80 characters.");
+  }
+  for (const key of ["mergeIntoTarget", "createTag", "deleteMergedBranch", "freezeSnapshot", "pushToOrigin"]) {
+    if (Object.hasOwn(body, key) && typeof body[key] !== "boolean") return failure(`Enter a boolean for ${key}.`);
+  }
+
+  const sourceId = store.activeId;
+  const release = await releaseGitVersion(config, { ...body, version } as ReleaseVersionRequest, cliOutput, () => {
+    if (config !== workspace) throw new GitReleaseConflict("The workspace changed during the release.");
+    if (store.snapshots(false).some((snapshot) => snapshot.frozen && snapshot.versionLabel === version)) {
+      cliOutput(`A frozen snapshot for "${version}" already exists.`, "stdout");
+      return;
+    }
+    const source = store.snapshot(sourceId)!;
+    const metadata = { ...source.metadata, id: crypto.randomUUID(), versionLabel: version, frozen: true,
+      parentSnapshotId: sourceId, capturedAt: new Date().toISOString() };
+    store.save({ ...source, metadata });
+    cliOutput(`Froze release snapshot "${version}".`, "stdout");
+    return metadata.id;
+  });
+  const result: ReleaseVersionResult = { ...release, status: status() };
+  publish({ type: "status", payload: result.status });
+  return Response.json(result);
+}
+
 async function post(request: Request, path: string) {
   if (path === "/api/workspace/rescan") {
     if (!workspaceRoot(workspace)) return failure("Set a pack or instance folder first.");
@@ -389,6 +418,10 @@ async function post(request: Request, path: string) {
     return Response.json(installBridgeToInstance(workspace.prismRoot, body.dir));
   }
   if (path === "/api/notes") return Response.json(saveNote(workspace.packPath, body));
+  if (path === "/api/versions/release") {
+    const config = workspace;
+    return queueGitOperation(() => releaseVersion(body, config));
+  }
   if (path === "/api/versions/create") {
     const config = workspace;
     return queueGitOperation(() => createVersion(body, config));
@@ -473,13 +506,13 @@ const server = Bun.serve({
             return failure("Send a JSON request.", 415);
           }
         }
-        if (url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/run-configs/execute" || url.pathname === "/api/reload" || url.pathname === "/api/file" || url.pathname === "/api/workspace/browse") {
+        if (url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/run-configs/execute" || url.pathname === "/api/versions/release" || url.pathname === "/api/reload" || url.pathname === "/api/file" || url.pathname === "/api/workspace/browse") {
           server.timeout(request, 0);
         }
         if (url.pathname === "/api/platforms/check-updates") server.timeout(request, 0);
         return await post(request, url.pathname);
       } catch (error) {
-        if (error instanceof GitBranchExists) return failure(error.message, 409);
+        if (error instanceof GitBranchExists || error instanceof GitReleaseConflict) return failure(error.message, 409);
         if (error instanceof PrismNotFound) return failure(error.message, 404);
         if ((error as NodeJS.ErrnoException).code === "EEXIST") return failure("A folder with this name already exists.", 409);
         return failure(error instanceof Error ? error.message : "Could not complete the request.");

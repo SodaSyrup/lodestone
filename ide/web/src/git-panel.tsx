@@ -62,13 +62,14 @@ export function useGit(workspaceRevision: number) {
   } };
 }
 
-export function GitPanel({ git, openWorkspace, openFile, openDiff, selected, showOutput }: {
+export function GitPanel({ git, openWorkspace, openFile, openDiff, selected, showOutput, openRelease }: {
   git: ReturnType<typeof useGit>;
   openWorkspace: () => void;
   openFile: (path: string) => Promise<void>;
   openDiff: (selection: GitSelection) => void;
   selected?: GitSelection;
   showOutput: () => void;
+  openRelease?: () => void;
 }) {
   const { status, error, busy, refresh, run } = git;
   const [message, setMessage] = useState("");
@@ -135,6 +136,8 @@ export function GitPanel({ git, openWorkspace, openFile, openDiff, selected, sho
           {(["Fetch", "Pull", "Push"] as const).map((label) => <button key={label} disabled={busy}
             onClick={() => { showOutput(); void run("remote", { action: label.toLowerCase() }); }}>{label}</button>)}
           <button disabled={busy} onClick={() => void refresh()}>Refresh</button>
+          <button disabled={!openRelease || busy || !status.branch || !status.commits.length}
+            onClick={openRelease}>Release Version...</button>
         </div>
       </div>
       {busy && <p className="git-progress" role="status">Running Git command…</p>}

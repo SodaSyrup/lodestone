@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   PROTOCOL_VERSION, RELOAD_SCOPES, type InspectorEvent, type InspectorStatus, type Snapshot,
-  type CreateVersionRequest, type CreateVersionResult, type SnapshotMetadata, type RegistryDetail, type ReloadScope, type WorkspaceConfig,
+  type CreateVersionRequest, type CreateVersionResult, type ReleaseVersionRequest, type ReleaseVersionResult, type SnapshotMetadata, type RegistryDetail, type ReloadScope, type WorkspaceConfig,
 } from "@lodestone/protocol";
 import { Compare, CompareSidebar, getJson, snapshotLabel, type Comparison } from "./compare";
 import { Inspector, JsonPane, Scope, VisualEditor, editorModes, type EditorMode } from "./editor";
@@ -22,6 +22,7 @@ import { BlockstateEditor } from "./blockstate-editor";
 import { GitDiff, GitPanel, useGit, type GitSelection } from "./git-panel";
 import { WorldData, WorldSidebar, type WorldSelection } from "./world-data";
 import { VersionDialog } from "./version-dialog";
+import { ReleaseDialog } from "./release-dialog";
 import "./style.css";
 import "./registry-views.css";
 import "./pack.css";
@@ -95,7 +96,7 @@ function App() {
   const [panelOpen, setPanelOpen] = useState(true);
   const [fileFocusRequest, setFileFocusRequest] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
-  const [modal, setModal] = useState<"bridge" | "version" | "quick" | "prism" | "pakku">();
+  const [modal, setModal] = useState<"bridge" | "version" | "release" | "quick" | "prism" | "pakku">();
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<{ time: string; message: string; error: boolean }[]>([]);
@@ -371,6 +372,26 @@ function App() {
     setModal(undefined);
   }
 
+  async function releaseVersion(request: ReleaseVersionRequest) {
+    showOutput();
+    setBusy(true);
+    try {
+      const result = await postJson<ReleaseVersionResult>("/api/versions/release", request);
+      refreshWorkspace(result.status);
+      const message = `Released version ${result.version}.`;
+      setNotice(message);
+      log(message);
+      setModal((current) => current === "release" ? undefined : current);
+    } catch (error) {
+      setNotice((error as Error).message);
+      setRevision((value) => value + 1);
+      void git.refresh();
+      throw error;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function reload(scope: "CLIENT_ASSETS" | "SERVER_DATA") {
     setBusy(true);
     setNotice("Sending reload request.");
@@ -491,6 +512,8 @@ function App() {
       null,
       { label: "Rescan Pack & JARs", disabled: busy || !(packPath || instancePath), run: () => runWorkspaceAction("rescan") },
       { label: "New Version...", disabled: busy || !activeId, run: () => setModal("version") },
+      { label: "Release Version...", disabled: busy || git.busy || !activeId || !git.status?.branch || !git.status.commits.length,
+        run: () => setModal("release") },
       null,
       { label: "Sync Pakku Overrides", disabled: busy || !packPath || !instancePath || packPath === instancePath,
         run: () => runWorkspaceAction("sync-overrides") },
@@ -556,6 +579,7 @@ function App() {
         {visitedViews.includes("git") && <div className="sidebar-view" hidden={sidebarView !== "git"}>
           <GitPanel key={workspaceRevision} git={git} openWorkspace={() => setModal("bridge")}
             openFile={(path) => openFile(path, true)} showOutput={showOutput}
+            openRelease={busy || !activeId ? undefined : () => setModal("release")}
             selected={editor?.kind === "git" ? editor.selection : undefined}
             openDiff={(selection) => openDocument({ key: JSON.stringify(["git", selection]), kind: "git", selection,
               label: `${selection.path.split("/").at(-1)} (${selection.staged ? "Staged" : "Diff"})` })} />
@@ -677,6 +701,8 @@ function App() {
     {modal === "version" && <VersionDialog current={version} isRepo={git.status?.isRepo === true}
       hasManifest={pakku.summary?.hasManifest === true} close={() => setModal(undefined)}
       create={createVersion} freeze={freezeSnapshot} />}
+    {modal === "release" && git.status && <ReleaseDialog current={status?.snapshot.versionLabel ?? ""}
+      git={git.status} close={() => setModal(undefined)} release={releaseVersion} />}
     {modal === "prism" && <PrismDialog close={() => setModal(undefined)} live={live} linkedPath={instancePath}
       refreshRequest={workspaceRevision} onWorkspaceChange={refreshWorkspace} onCommand={showOutput} />}
     {modal === "pakku" && <PakkuDialog key={packPath} close={() => setModal(undefined)}

@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import type { GitDiffResult, GitFileChange, GitStatusSummary, WorkspaceConfig } from "@lodestone/protocol";
+import type { GitDiffResult, GitFileChange, GitStatusSummary, ReleaseVersionRequest, ReleaseVersionResult, WorkspaceConfig } from "@lodestone/protocol";
 import { start, type Output } from "./cli";
 import { workspaceRoot } from "./files";
 
@@ -68,14 +68,14 @@ export async function gitStatus(workspace: WorkspaceConfig): Promise<GitStatusSu
   const prefix = await repositoryPrefix(root);
   if (prefix === null) return empty;
   const [status, branches, hasHead] = await Promise.all([
-    run(root, ["status", "--porcelain=v1", "-b", "-z", "--untracked-files=all", "--no-renames", "--", "."]),
+    run(root, ["status", "--porcelain=v1", "-b", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=none"]),
     run(root, ["branch", "--format=%(refname:short)"]),
     headExists(root),
   ]);
   const [header, ...entries] = status.split("\0");
   const files = new Map<string, GitFileChange>();
   for (const entry of entries) {
-    if (!entry) continue;
+    if (!entry || !entry.slice(3).startsWith(prefix)) continue;
     const [indexStatus, workTreeStatus] = entry;
     const path = entry.slice(3 + prefix.length);
     const previous = files.get(path);
@@ -97,7 +97,8 @@ export async function gitStatus(workspace: WorkspaceConfig): Promise<GitStatusSu
     const [hash, shortHash, subject, author, date] = fields.slice(i, i + 5);
     commits.push({ hash, shortHash, subject, author, date });
   }
-  return { ...empty, ...readBranch(header), isRepo: true, files: [...files.values()], branches: branches.split("\n").filter(Boolean), commits };
+  return { ...empty, ...readBranch(header), isRepo: true, hasUncommittedChanges: entries.some(Boolean),
+    files: [...files.values()], branches: branches.split("\n").filter(Boolean), commits };
 }
 
 function filePath(value: unknown) {
@@ -216,6 +217,92 @@ export function queueGitOperation<T>(run: () => Promise<T>) {
   const operation = pendingOperation.then(run);
   pendingOperation = operation.catch(() => undefined);
   return operation;
+}
+
+export class GitReleaseConflict extends Error {}
+
+async function validateReleaseRef(root: string, value: unknown, prefix: string, label: string) {
+  if (typeof value !== "string" || !value || value.startsWith("-") || value.includes("\0") ||
+      !(await git(root, ["check-ref-format", prefix + value])).ok) {
+    throw new Error(`Enter a valid ${label}.`);
+  }
+  return value;
+}
+
+export async function releaseGitVersion(
+  workspace: WorkspaceConfig,
+  request: ReleaseVersionRequest,
+  output: Output,
+  freeze: () => string | undefined,
+): Promise<Omit<ReleaseVersionResult, "status">> {
+  const folder = await requireRepository(workspace);
+  const root = (await run(folder, ["rev-parse", "--show-toplevel"])).slice(0, -1);
+  if (await run(root, ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"])) {
+    throw new GitReleaseConflict("Commit or stash uncommitted changes before releasing.");
+  }
+  const { version, createTag = true, mergeIntoTarget = true, deleteMergedBranch = true,
+    freezeSnapshot = true, pushToOrigin = false } = request;
+  const tagName = await validateReleaseRef(root, request.tagName === undefined ? `v${version}` : request.tagName,
+    "refs/tags/", "Git tag name");
+  const tagRef = `refs/tags/${tagName}`;
+  if (createTag && (await git(root, ["rev-parse", "--verify", "--quiet", tagRef])).ok) {
+    throw new GitReleaseConflict(`Git tag "${tagName}" already exists.`);
+  }
+
+  const head = await git(root, ["symbolic-ref", "--quiet", "HEAD"]);
+  if (!head.ok || !(await headExists(root))) throw new Error("Check out a branch with a commit before releasing.");
+  const currentBranch = head.stdout.slice("refs/heads/".length, -1);
+  const defaultBranch = await branchExists(root, "main") ? "main"
+    : await branchExists(root, "master") ? "master" : currentBranch;
+  const targetBranch = await validateReleaseRef(root, request.targetBranch === undefined ? defaultBranch : request.targetBranch,
+    "refs/heads/", "target branch name");
+  const merge = mergeIntoTarget && currentBranch !== targetBranch;
+  if ((merge || pushToOrigin) && !(await branchExists(root, targetBranch))) {
+    throw new Error(`Local branch "${targetBranch}" does not exist.`);
+  }
+  const operationPaths = (await run(root, ["rev-parse", "--git-path", "MERGE_HEAD", "--git-path", "CHERRY_PICK_HEAD",
+    "--git-path", "REVERT_HEAD", "--git-path", "rebase-merge", "--git-path", "rebase-apply"])).trimEnd().split("\n");
+  for (const path of operationPaths) {
+    const exists = await stat(resolve(root, path)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (exists) throw new GitReleaseConflict("Finish the Git operation in progress before releasing.");
+  }
+
+  const result: Omit<ReleaseVersionResult, "status"> = { version, targetBranch, pushed: false };
+  const message = `Release ${tagName}`;
+  if (merge) {
+    await run(root, ["checkout", targetBranch, "--"], output);
+    const merged = await git(root, ["merge", "--no-ff", "-m", message, `refs/heads/${currentBranch}`], output);
+    if (!merged.ok) {
+      const error = [merged.stdout.trim(), merged.stderr.trim()].filter(Boolean).join("\n") || "The Git merge failed.";
+      try {
+        if ((await git(root, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"])).ok) {
+          await run(root, ["merge", "--abort"], output);
+        }
+        await run(root, ["checkout", currentBranch, "--"], output);
+      } catch (recovery) {
+        throw new GitReleaseConflict(`${error}\nCould not restore "${currentBranch}": ${(recovery as Error).message}`);
+      }
+      throw new GitReleaseConflict(error);
+    }
+    result.mergedFromBranch = currentBranch;
+  }
+  if (createTag) {
+    await run(root, ["tag", "-a", tagName, "-m", message], output);
+    result.tagName = tagName;
+  }
+  if (deleteMergedBranch && result.mergedFromBranch) {
+    await run(root, ["branch", "-d", currentBranch], output);
+    result.deletedBranch = currentBranch;
+  }
+  if (freezeSnapshot) result.frozenSnapshotId = freeze();
+  if (pushToOrigin) {
+    await run(root, ["push", "origin", `refs/heads/${targetBranch}`], output);
+    if (createTag) await run(root, ["push", "origin", tagRef], output);
+    result.pushed = true;
+  }
+  return result;
 }
 
 export function gitAction(workspace: WorkspaceConfig, action: string, body: Record<string, unknown>, output: Output) {
