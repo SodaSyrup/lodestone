@@ -13,24 +13,87 @@ export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T>
 
 export const snapshotLabel = (snapshot: SnapshotMetadata) => snapshot.versionLabel ?? snapshot.id;
 
-export function Compare({ snapshots, activeId, revision, onSelect, onTitle }: {
-  snapshots: SnapshotMetadata[];
-  activeId: string;
+export type Comparison = { baseId: string; targetId: string; view: "diff" | "changelog" };
+
+export function CompareSidebar({ snapshots, activeId, revision, open }: {
+  snapshots: SnapshotMetadata[]; activeId?: string; revision: number; open: (comparison: Comparison) => void;
+}) {
+  const [base, setBase] = useState("");
+  const [target, setTarget] = useState("");
+  const baseId = snapshots.find(({ id }) => id === base)?.id
+    ?? snapshots.find(({ versionLabel }) => versionLabel === "0.13.0")?.id
+    ?? snapshots.find(({ frozen }) => frozen)?.id ?? snapshots[0]?.id ?? "";
+  const targetId = snapshots.find(({ id }) => id === target)?.id
+    ?? snapshots.find(({ versionLabel }) => versionLabel === "0.14.0-dev")?.id
+    ?? activeId ?? snapshots[0]?.id ?? "";
+  const [result, setResult] = useState<{ key: string; diff?: VersionDiff; error?: string }>();
+  const key = JSON.stringify([baseId, targetId, revision]);
+  useEffect(() => {
+    if (!baseId || !targetId) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ base: baseId, target: targetId });
+    void getJson<VersionDiff>(`/api/diff?${params}`, controller.signal).then((diff) => {
+      if (!controller.signal.aborted) setResult({ key, diff });
+    }).catch((failure: Error) => {
+      if (!controller.signal.aborted) setResult({ key, error: failure.message });
+    });
+    return () => controller.abort();
+  }, [baseId, targetId, key]);
+  const current = result?.key === key ? result : undefined;
+  const diff = current?.diff;
+  const groups = diff && [
+    ["Mods", changeRows(diff.mods, (mod) => mod.name)],
+    ["Items", changeRows(diff.items, (item) => item.name)],
+    ["Recipes", changeRows(diff.recipes, (recipe) => recipe.id)],
+    ["Tags", changeRows(diff.tags, (tag) => `#${tag.id} · ${tag.registry}`)],
+    ["Configs", diff.configs.changed.map(({ file, key }) => ({ label: `${file} / ${key}`, change: "Changed" }))],
+  ] as const;
+
+  return <>
+    <div className="sidebar-controls">
+      <label>Base <select value={baseId} onChange={(event) => setBase(event.target.value)} disabled={!snapshots.length}>
+        {!snapshots.some(({ id }) => id === baseId) && <option value={baseId}>{baseId || "No snapshots"}</option>}
+        {snapshots.map((snapshot) => <option key={snapshot.id} value={snapshot.id}>{snapshotLabel(snapshot)}</option>)}
+      </select></label>
+      <label>Target <select value={targetId} onChange={(event) => setTarget(event.target.value)} disabled={!snapshots.length}>
+        {!snapshots.some(({ id }) => id === targetId) && <option value={targetId}>{targetId || "No snapshots"}</option>}
+        {snapshots.map((snapshot) => <option key={snapshot.id} value={snapshot.id}>{snapshotLabel(snapshot)}</option>)}
+      </select></label>
+      <div className="pack-actions">
+        <button disabled={!diff} onClick={() => open({ baseId, targetId, view: "diff" })}>Open Full Compare</button>
+        <button disabled={!diff} onClick={() => open({ baseId, targetId, view: "changelog" })}>Markdown Changelog</button>
+      </div>
+    </div>
+    <div className="sidebar-scroll">
+      {current?.error && <p className="pane-message" role="alert">{current.error}</p>}
+      {!current && <p className="pane-message" role="status">{baseId && targetId ? "Loading comparison…" : "No snapshots available."}</p>}
+      {groups?.map(([label, rows]) => <details className="sidebar-group" key={label}>
+        <summary>{label} <span className="tree-count">{rows.length}</span></summary>
+        {rows.map(({ label, change }, index) => <div className="sidebar-row" key={index} title={label}>
+          <span>{label}</span><small className={change.toLowerCase()}>{change}</small>
+        </div>)}
+        {!rows.length && <p className="pane-message">No changes.</p>}
+      </details>)}
+    </div>
+  </>;
+}
+
+function changeRows<T>(group: { added: T[]; removed: T[]; changed: { after: T }[] }, label: (entry: T) => string) {
+  return [
+    ...group.added.map((entry) => ({ label: label(entry), change: "Added" })),
+    ...group.removed.map((entry) => ({ label: label(entry), change: "Removed" })),
+    ...group.changed.map(({ after }) => ({ label: label(after), change: "Changed" })),
+  ];
+}
+
+export function Compare({ baseId, targetId, view: initialView, revision, onSelect }: Comparison & {
   revision: number;
-  onTitle: (title: string) => void;
   onSelect: (snapshotId: string, ...entry: Parameters<SelectEntry>) => void;
 }) {
-  const [baseId, setBaseId] = useState(snapshots.find((snapshot) => snapshot.versionLabel === "0.13.0")?.id
-    ?? snapshots.find((snapshot) => snapshot.frozen)?.id ?? snapshots[0]?.id ?? "");
-  const [targetId, setTargetId] = useState(snapshots.find((snapshot) => snapshot.versionLabel === "0.14.0-dev")?.id ?? activeId);
   const [data, setData] = useState<{ diff: VersionDiff; base: VisualCatalog; target: VisualCatalog }>();
   const [error, setError] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
-  const [view, setView] = useState<"diff" | "changelog">("diff");
-  const base = snapshots.find(({ id }) => id === baseId);
-  const target = snapshots.find(({ id }) => id === targetId);
-  const title = base && target ? `Compare: ${snapshotLabel(base)} → ${snapshotLabel(target)}` : "Compare Versions";
-  useEffect(() => { onTitle(title); }, [title, onTitle]);
+  const [view, setView] = useState(initialView);
 
   useEffect(() => {
     if (!baseId || !targetId) return;
@@ -42,18 +105,16 @@ export function Compare({ snapshots, activeId, revision, onSelect, onTitle }: {
     void Promise.all([
       getJson<VersionDiff>(`/api/diff?${params}`, controller.signal), loadCatalog(baseId), loadCatalog(targetId),
     ]).then(([diff, base, target]) => {
-      if (!controller.signal.aborted) setData({ diff, base: makeCatalog(base), target: makeCatalog(target) });
+      if (!controller.signal.aborted) {
+        setData({ diff, base: makeCatalog(base), target: makeCatalog(target) });
+        setError("");
+      }
     }).catch(() => {
       if (!controller.signal.aborted) setError("Could not compare snapshots.");
     });
     return () => controller.abort();
   }, [baseId, targetId, revision]);
 
-  const reset = () => {
-    setData(undefined);
-    setError("");
-    setCopyStatus("");
-  };
   const oldEntry: SelectEntry = (kind, id, registry) => onSelect(baseId, kind, id, registry);
   const newEntry: SelectEntry = (kind, id, registry) => onSelect(targetId, kind, id, registry);
   const current = data?.diff.base.id === baseId && data.diff.target.id === targetId ? data : undefined;
@@ -61,12 +122,7 @@ export function Compare({ snapshots, activeId, revision, onSelect, onTitle }: {
   return <section className="compare detail" aria-label="Compare versions">
     <div className="compare-heading">
       <h2>Compare Versions</h2>
-      <label>Base <select value={baseId} onChange={(event) => { reset(); setBaseId(event.target.value); }}>
-        {snapshots.map((snapshot) => <option key={snapshot.id} value={snapshot.id}>{snapshotLabel(snapshot)}</option>)}
-      </select></label>
-      <label>Target <select value={targetId} onChange={(event) => { reset(); setTargetId(event.target.value); }}>
-        {snapshots.map((snapshot) => <option key={snapshot.id} value={snapshot.id}>{snapshotLabel(snapshot)}</option>)}
-      </select></label>
+      {diff && <span>{snapshotLabel(diff.base)} → {snapshotLabel(diff.target)}</span>}
     </div>
     <div className="pills compare-modes" aria-label="Comparison view">
       <button aria-pressed={view === "diff"} onClick={() => setView("diff")}>Visual Diff</button>

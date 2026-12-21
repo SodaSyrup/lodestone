@@ -167,14 +167,18 @@ interface SearchProps {
   select: SelectEntry;
 }
 
-export function SearchPane({ activeId, revision, catalog, select }: SearchProps) {
+export function SearchPane({ activeId, revision, catalog, select, visible }: SearchProps & { visible: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (visible) input.current?.focus();
+  }, [visible]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [page, setPage] = useState(0);
   const result = useRegistrySearch(query.trim(), filter, page, activeId, revision);
   return <>
     <div className="sidebar-controls">
-      <input autoFocus type="search" aria-label="Search registries" placeholder="Search registries" maxLength={200}
+      <input ref={input} type="search" aria-label="Search registries" placeholder="Search registries" maxLength={200}
         value={query} onChange={(event) => { setQuery(event.target.value); setPage(0); }} />
       <div className="pills">{filters.map((kind) => <button key={kind} aria-pressed={kind === filter}
         onClick={() => { setFilter(kind); setPage(0); }}>{kind === "all" ? "All" : registryLabels[kind]}</button>)}</div>

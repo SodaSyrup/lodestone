@@ -4,7 +4,7 @@ import { postJson } from "./api";
 import { getJson } from "./compare";
 
 type GitAction = "init" | "stage" | "unstage" | "discard" | "commit" | "checkout" | "remote";
-type Selection = { path: string; staged: boolean };
+export type GitSelection = { path: string; staged: boolean };
 
 export function useGit(workspaceRevision: number) {
   const [status, setStatus] = useState<GitStatusSummary>();
@@ -62,45 +62,19 @@ export function useGit(workspaceRevision: number) {
   } };
 }
 
-export function GitPanel({ git, openWorkspace, openFile, showOutput }: {
+export function GitPanel({ git, openWorkspace, openFile, openDiff, selected, showOutput }: {
   git: ReturnType<typeof useGit>;
   openWorkspace: () => void;
   openFile: (path: string) => Promise<void>;
+  openDiff: (selection: GitSelection) => void;
+  selected?: GitSelection;
   showOutput: () => void;
 }) {
   const { status, error, busy, refresh, run } = git;
   const [message, setMessage] = useState("");
   const [newBranch, setNewBranch] = useState("");
-  const [selection, setSelection] = useState<Selection>();
-  const [preview, setPreview] = useState<{ key: string; diff?: string; error?: string }>();
   const staged = status?.files.filter((file) => file.staged) ?? [];
   const changes = status?.files.filter((file) => file.unstaged || file.untracked) ?? [];
-  const current = selection && (selection.staged ? staged : changes).some(({ path }) => path === selection.path)
-    ? selection : undefined;
-  const path = current?.path;
-  const stagedDiff = current?.staged;
-  const previewKey = JSON.stringify([status?.workspaceRoot, path, stagedDiff]);
-
-  useEffect(() => {
-    if (path === undefined || stagedDiff === undefined) return;
-    const controller = new AbortController();
-    const query = new URLSearchParams({ path, staged: String(stagedDiff) });
-    void getJson<GitDiffResult>(`/api/git/diff?${query}`, controller.signal).then(({ diff }) => {
-      if (!controller.signal.aborted) setPreview({ key: previewKey, diff });
-    }).catch((failure: Error) => {
-      if (!controller.signal.aborted) setPreview({ key: previewKey, error: failure.message });
-    });
-    return () => controller.abort();
-  }, [status, path, stagedDiff, previewKey]);
-
-  const shown = preview?.key === previewKey ? preview : undefined;
-
-  function changeStage(file: GitFileChange, fromStaged: boolean) {
-    void run(fromStaged ? "unstage" : "stage", { paths: [file.path] }).then((ok) => {
-      if (ok) setSelection((selected) => selected?.path === file.path && selected.staged === fromStaged
-        ? { path: file.path, staged: !fromStaged } : selected);
-    });
-  }
 
   function fileList(files: GitFileChange[], isStaged: boolean) {
     const action = isStaged ? "Unstage" : "Stage";
@@ -115,12 +89,12 @@ export function GitPanel({ git, openWorkspace, openFile, showOutput }: {
         const code = isStaged ? file.indexStatus : file.untracked ? "?" : file.workTreeStatus;
         return <li key={file.path}>
           <button type="button" className="git-file-select" title={file.path}
-            aria-pressed={current?.path === file.path && current.staged === isStaged}
-            onClick={() => setSelection({ path: file.path, staged: isStaged })}>
+            aria-pressed={selected?.path === file.path && selected.staged === isStaged}
+            onClick={() => openDiff({ path: file.path, staged: isStaged })}>
             <span className="git-file-status">{code}</span><code>{file.path}</code>
           </button>
           <div className="git-file-actions">
-            <button disabled={busy} onClick={() => changeStage(file, isStaged)}>{action}</button>
+            <button disabled={busy} onClick={() => void run(isStaged ? "unstage" : "stage", { paths: [file.path] })}>{action}</button>
             {!isStaged && <button disabled={busy || file.untracked} onClick={() => {
               if (window.confirm(`Discard unstaged changes to "${file.path}"?`)) void run("discard", { path: file.path });
             }}>Discard</button>}
@@ -140,7 +114,7 @@ export function GitPanel({ git, openWorkspace, openFile, showOutput }: {
       <button onClick={openWorkspace}>Open Workspace Settings</button>
     </div> : !status.isRepo ? <div className="empty-editor">
       <p>This workspace has no Git repository.</p>
-      <button className="primary-button" disabled={busy} onClick={() => void run("init")}>Initialize Git Repository (main)</button>
+      <button className="primary-button" disabled={busy} onClick={() => void run("init")}>Initialize Git Repository</button>
     </div> : <>
       <div className="git-toolbar">
         <label>Branch <select value={status.branch ?? ""} disabled={busy}
@@ -164,45 +138,55 @@ export function GitPanel({ git, openWorkspace, openFile, showOutput }: {
         </div>
       </div>
       {busy && <p className="git-progress" role="status">Running Git command…</p>}
-      <div className="git-columns">
-        <div className="git-column">
-          <form className="git-card git-commit" onSubmit={(event) => {
-            event.preventDefault();
-            showOutput();
-            void run("commit", { message }).then((ok) => { if (ok) setMessage(""); });
-          }}>
-            <label>Commit message<textarea rows={3} value={message} disabled={busy}
-              onChange={(event) => setMessage(event.target.value)} /></label>
-            <button className="primary-button" disabled={busy || !message.trim() || !staged.length}>Commit</button>
-          </form>
-          {fileList(staged, true)}
-          {fileList(changes, false)}
-        </div>
-        <div className="git-column">
-          <section className="git-card">
-            <header className="git-section-heading"><h2>Unified Diff</h2>
-              {current && <span>{current.staged ? "Staged" : "Working tree"}</span>}
-            </header>
-            {current && <code className="git-diff-path">{current.path}</code>}
-            {shown?.diff ? <pre className="git-diff">{shown.diff.split("\n").map((line, index) => {
-              const type = line.startsWith("@@") ? "hunk"
-                : line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : undefined;
-              return <span key={index} data-type={type}>{line}{"\n"}</span>;
-            })}</pre> : <p className={shown?.error ? "git-error" : "git-muted"} role={shown?.error ? "alert" : "status"}>
-              {shown?.error || (!current ? "Select a changed file." : shown ? "No differences." : "Loading diff…")}
-            </p>}
-          </section>
-          <section className="git-card">
-            <header className="git-section-heading"><h2>Recent Commits</h2></header>
-            {status.commits.length ? <ul className="git-commits">{status.commits.map((commit) => <li key={commit.hash}>
-              <code title={commit.hash}>{commit.shortHash}</code>
-              <div><strong>{commit.subject}</strong>
-                <div className="git-muted">{commit.author} · <time dateTime={commit.date}>{new Date(commit.date).toLocaleString()}</time></div>
-              </div>
-            </li>)}</ul> : <p className="git-muted">No commits yet.</p>}
-          </section>
-        </div>
+      <div className="git-sections">
+        <form className="git-card git-commit" onSubmit={(event) => {
+          event.preventDefault();
+          showOutput();
+          void run("commit", { message }).then((ok) => { if (ok) setMessage(""); });
+        }}>
+          <label>Commit message<textarea rows={3} value={message} disabled={busy}
+            onChange={(event) => setMessage(event.target.value)} /></label>
+          <button className="primary-button" disabled={busy || !message.trim() || !staged.length}>Commit</button>
+        </form>
+        {fileList(staged, true)}
+        {fileList(changes, false)}
+        <section className="git-card">
+          <header className="git-section-heading"><h2>Recent Commits</h2></header>
+          {status.commits.length ? <ul className="git-commits">{status.commits.map((commit) => <li key={commit.hash}>
+            <code title={commit.hash}>{commit.shortHash}</code>
+            <div><strong>{commit.subject}</strong>
+              <div className="git-muted">{commit.author} · <time dateTime={commit.date}>{new Date(commit.date).toLocaleString()}</time></div>
+            </div>
+          </li>)}</ul> : <p className="git-muted">No commits yet.</p>}
+        </section>
       </div>
     </>}
+  </section>;
+}
+
+export function GitDiff({ selection, status }: { selection: GitSelection; status?: GitStatusSummary }) {
+  const { path, staged } = selection;
+  const [result, setResult] = useState<{ diff?: string; error?: string }>();
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = new URLSearchParams({ path, staged: String(staged) });
+    void getJson<GitDiffResult>(`/api/git/diff?${query}`, controller.signal).then(({ diff }) => {
+      if (!controller.signal.aborted) setResult({ diff });
+    }).catch((failure: Error) => {
+      if (!controller.signal.aborted) setResult({ error: failure.message });
+    });
+    return () => controller.abort();
+  }, [status, path, staged]);
+
+  return <section className="git-diff-document">
+    <header className="git-section-heading"><h2>Unified Diff</h2><span>{staged ? "Staged" : "Working tree"}</span></header>
+    <code className="git-diff-path">{path}</code>
+    {result?.diff ? <pre className="git-diff">{result.diff.split("\n").map((line, index) => {
+      const type = line.startsWith("@@") ? "hunk"
+        : line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : undefined;
+      return <span key={index} data-type={type}>{line}{"\n"}</span>;
+    })}</pre> : <p className={result?.error ? "git-error" : "pane-message"} role={result?.error ? "alert" : "status"}>
+      {result?.error ?? (result ? "No differences." : "Loading diff…")}
+    </p>}
   </section>;
 }

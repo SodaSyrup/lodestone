@@ -4,18 +4,21 @@ import { getJson } from "./compare";
 import { postJson } from "./api";
 import { Slot, type SelectEntry, type VisualCatalog } from "./visuals";
 
-function usePackData<T>(path: string, revision: number, version = 0) {
-  const [result, setResult] = useState<{ data?: T; error?: string }>({});
+function usePackData<T>(path: string, revision: number, version = 0, enabled = true, refresh = 0) {
+  const key = JSON.stringify([path, revision, version]);
+  const [result, setResult] = useState<{ key: string; data?: T; error?: string }>();
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     void getJson<T>(path, controller.signal).then((data) => {
-      if (!controller.signal.aborted) setResult({ data });
+      if (!controller.signal.aborted) setResult({ key, data });
     }).catch((error: Error) => {
-      if (!controller.signal.aborted) setResult({ error: error.message });
+      if (!controller.signal.aborted) setResult({ key, error: error.message });
     });
     return () => controller.abort();
-  }, [path, revision, version]);
-  return result;
+  }, [path, key, enabled, refresh]);
+  const current = result?.key === key ? result : undefined;
+  return { data: current?.data, error: current?.error };
 }
 
 function hue(value: string) {
@@ -23,7 +26,7 @@ function hue(value: string) {
   return known[value.toLowerCase()] ?? [...value].reduce((hash, char) => (31 * hash + char.charCodeAt(0)) % 360, 0);
 }
 
-function ModCard({ entry, onSave }: { entry: ModAuditEntry; onSave: () => void }) {
+export function ModCard({ entry, onSave }: { entry: ModAuditEntry; onSave: () => void }) {
   const { mod, side, source, note, customTags, requiredBy, isLibrary, isOrphanLibrary } = entry;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -68,32 +71,91 @@ function ModCard({ entry, onSave }: { entry: ModAuditEntry; onSave: () => void }
   </article>;
 }
 
-export function ModsAudit({ revision, workspaceRevision }: { revision: number; workspaceRevision: number }) {
-  const [filter, setFilter] = useState("");
+export function useModAudit(revision: number, workspaceRevision: number, enabled: boolean) {
   const [updates, setUpdates] = useState(0);
-  const { data: entries, error } = usePackData<ModAuditEntry[]>("/api/mods/audit", revision, updates + workspaceRevision);
+  const { data: entries, error } = usePackData<ModAuditEntry[]>("/api/mods/audit", revision, workspaceRevision, enabled, updates);
+  return { entries, error, onSave: () => setUpdates((value) => value + 1) };
+}
+
+export function ModsSidebar({ entries, error, open }: {
+  entries?: ModAuditEntry[]; error?: string; open: (id: string, name: string) => void;
+}) {
+  const [filter, setFilter] = useState("");
   const query = filter.trim().toLowerCase();
   const matches = entries?.filter(({ mod, side, source, customTags, note }) =>
     [mod.id, mod.name, mod.version, side, source, note, ...customTags].some((value) => value?.toLowerCase().includes(query)));
-  const orphans = matches?.filter(({ isOrphanLibrary }) => isOrphanLibrary);
-  const onSave = () => setUpdates((value) => value + 1);
-  return <div className="pack-document">
-    <header className="pack-heading"><h2>Mods &amp; Audit</h2>
-      <input aria-label="Filter mods" placeholder="Filter mods or tags" value={filter} onChange={(event) => setFilter(event.target.value)} />
-    </header>
-    {error && <p role="alert" className="pack-error">{error}</p>}
-    {!entries && !error && <p role="status">Loading mod audit…</p>}
-    {entries && <>
-      {!!orphans?.length && <section className="orphan-section">
-        <h3>Orphan Libraries <span>{orphans.length}</span></h3>
+  const orphanCount = entries?.filter(({ isOrphanLibrary }) => isOrphanLibrary).length ?? 0;
+  return <>
+    <div className="sidebar-controls">
+      <input type="search" aria-label="Filter mods" placeholder="Filter mods or tags" value={filter}
+        onChange={(event) => setFilter(event.target.value)} />
+    </div>
+    <div className="sidebar-scroll">
+      {error && <p role="alert" className="pane-message pack-error">{error}</p>}
+      {!entries && !error && <p className="pane-message" role="status">Loading mod audit…</p>}
+      {orphanCount > 0 && <div className="sidebar-warning" role="alert">
+        <strong>Orphan Libraries ({orphanCount})</strong>
         <p>These libraries have no required dependents or registry references in this snapshot.</p>
-        <div className="mod-grid">{orphans.map((entry) => <ModCard key={entry.mod.id} entry={entry} onSave={onSave} />)}</div>
-      </section>}
-      <div className="mod-grid">{matches?.filter(({ isOrphanLibrary }) => !isOrphanLibrary)
-        .map((entry) => <ModCard key={entry.mod.id} entry={entry} onSave={onSave} />)}</div>
-      {!matches?.length && <p>No mods match this filter.</p>}
-    </>}
-  </div>;
+      </div>}
+      {matches?.map(({ mod, side, isOrphanLibrary, isLibrary }) => <button className="sidebar-row stacked" key={mod.id}
+        title={mod.id} onClick={() => open(mod.id, mod.name)}>
+        <span>{mod.name}</span>
+        <span className="pack-chips">
+          <span>{side ?? "Unknown side"}</span><span>{mod.version ?? "Unknown version"}</span>
+          {isLibrary && <span>Library</span>}{isOrphanLibrary && <span className="pack-warning">Orphan</span>}
+        </span>
+      </button>)}
+      {matches && !matches.length && <p className="pane-message">No mods match this filter.</p>}
+    </div>
+  </>;
+}
+
+export function ProgressionSidebar({ revision, select, open }: { revision: number; select: SelectEntry; open: () => void }) {
+  const { data: graph, error } = usePackData<ProgressionGraph>("/api/progression", revision);
+  const [filter, setFilter] = useState("");
+  const query = filter.trim().toLowerCase();
+  const tiers = useMemo(() => {
+    const groups = new Map<number, ProgressionGraph["nodes"]>();
+    for (const node of graph?.nodes ?? []) {
+      const tier = node.depth ?? Infinity;
+      const nodes = groups.get(tier) ?? [];
+      nodes.push(node);
+      groups.set(tier, nodes);
+    }
+    return [...groups].sort(([a], [b]) => a - b);
+  }, [graph]);
+  const groups = tiers.map(([tier, nodes]) => ({
+    tier, nodes: nodes.filter(({ item }) => item.id.toLowerCase().includes(query) || item.name.toLowerCase().includes(query)),
+  })).filter(({ nodes }) => nodes.length);
+  return <>
+    <div className="sidebar-controls">
+      <input type="search" aria-label="Filter progression items" placeholder="Filter items" value={filter}
+        onChange={(event) => setFilter(event.target.value)} />
+      {graph && <div className="pack-chips">
+        <span>{tiers.filter(([tier]) => tier !== Infinity).length} tiers</span>
+        <span>{graph.nodes.filter(({ bypassRecipes }) => bypassRecipes.length).length} items with bypasses</span>
+        <span>{graph.nodes.filter(({ unobtainable }) => unobtainable).length} unobtainable</span>
+      </div>}
+      <button disabled={!graph} onClick={open}>Open Progression Graph</button>
+    </div>
+    <div className="sidebar-scroll">
+      {error && <p className="pane-message pack-error" role="alert">{error}</p>}
+      {!graph && !error && <p className="pane-message" role="status">Loading progression…</p>}
+      {graph && !groups.length && <p className="pane-message">No items match this filter.</p>}
+      {groups.map(({ tier, nodes }) => <details className="sidebar-group" key={tier} open={query ? true : undefined}>
+        <summary>{tier === Infinity ? "Unobtainable" : `Tier ${tier}`} <span className="tree-count">{nodes.length}</span></summary>
+        {nodes.map(({ item, bypassRecipes, deadEnd, unobtainable }) => <button className="sidebar-row stacked"
+          key={item.id} title={item.id} onClick={() => select("items", item.id)}>
+          <span>{item.name}</span>
+          {(bypassRecipes.length > 0 || deadEnd || unobtainable) && <span className="pack-chips">
+            {bypassRecipes.length > 0 && <span className="pack-warning" title={bypassRecipes.join(", ")}>Bypass</span>}
+            {deadEnd && <span className="pack-warning">Dead end</span>}
+            {unobtainable && <span className="pack-warning">Unobtainable</span>}
+          </span>}
+        </button>)}
+      </details>)}
+    </div>
+  </>;
 }
 
 const columnWidth = 246;

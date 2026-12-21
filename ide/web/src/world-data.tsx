@@ -15,31 +15,79 @@ const worldgenKinds = Object.keys(worldgenLabels) as (keyof WorldgenSummary)[];
 type ItemContext = { catalog: VisualCatalog; select: SelectEntry };
 type Matches = (...values: string[]) => boolean;
 
-export function WorldData({ snapshot, error, catalog, select }: ItemContext & { snapshot?: Snapshot; error: string }) {
-  const [view, setView] = useState<typeof views[number]>("Entities");
+type WorldView = typeof views[number];
+export type WorldSelection = { view: WorldView; id?: string; kind?: keyof WorldgenSummary; label: string };
+
+export function WorldSidebar({ snapshot, error, open }: {
+  snapshot?: Snapshot; error: string; open: (selection: WorldSelection) => void;
+}) {
+  const [view, setView] = useState<WorldView>("Entities");
   const [filter, setFilter] = useState("");
   const query = filter.trim().toLowerCase();
   const matches: Matches = (...values) => values.some((value) => value.toLowerCase().includes(query));
+  const rows: Omit<WorldSelection, "view">[] = [];
+  if (view === "Entities") {
+    for (const entry of snapshot?.entities ?? []) {
+      if (matches(entry.id, entry.name, entry.category, entry.modId ?? "")) rows.push({ id: entry.id, label: entry.name });
+    }
+  } else if (view === "Loot Tables") {
+    for (const { id, itemIds } of snapshot?.lootTables ?? []) {
+      if (matches(id, ...itemIds)) rows.push({ id, label: id });
+    }
+  } else if (view === "Villager Trades") {
+    const professions = new Set<string>();
+    for (const { profession, sampleOffers } of snapshot?.villagerTrades ?? []) {
+      if (matches(profession) || sampleOffers.some(({ costA, costB, result }) => matches(costA.item, costB?.item ?? "", result.item))) {
+        professions.add(profession);
+      }
+    }
+    for (const id of [...professions].sort()) rows.push({ id, label: id });
+  } else {
+    for (const kind of worldgenKinds) {
+      for (const id of snapshot?.worldgen?.[kind] ?? []) {
+        if (matches(id, worldgenLabels[kind])) rows.push({ id, kind, label: id });
+      }
+    }
+  }
 
-  return <section className="world-data" aria-label="World & Data">
-    <div className="breadcrumb-bar"><strong>World &amp; Data</strong></div>
-    <div className="world-data-controls">
-      <div className="pills" aria-label="Registry">
-        {views.map((name) => <button key={name} aria-pressed={name === view}
-          onClick={() => { setView(name); setFilter(""); }}>{name}</button>)}
-      </div>
+  return <>
+    <div className="sidebar-controls">
+      <label>Category <select value={view} onChange={(event) => {
+        setView(event.target.value as WorldView);
+        setFilter("");
+      }}>{views.map((name) => <option key={name}>{name}</option>)}</select></label>
       <input type="search" value={filter} onChange={(event) => setFilter(event.target.value)}
         aria-label={`Filter ${view.toLowerCase()}`} placeholder={`Filter ${view.toLowerCase()}`} />
+      <button disabled={!snapshot} onClick={() => open({ view, label: view })}>Open Full View</button>
     </div>
+    <div className="sidebar-scroll">
+      {error && <p className="pane-message" role="alert">{error}</p>}
+      {!snapshot && !error && <p className="pane-message" role="status">Loading snapshot…</p>}
+      {snapshot && !rows.length && <p className="pane-message">No matching entries.</p>}
+      {rows.map((row) => <button className="sidebar-row" key={JSON.stringify([row.kind, row.id])} title={row.id}
+        onClick={() => open({ ...row, view })}>
+        <span>{row.label}</span>{row.kind && <small>{worldgenLabels[row.kind]}</small>}
+      </button>)}
+    </div>
+  </>;
+}
+
+export function WorldData({ snapshot, error, catalog, select, selection }: ItemContext & {
+  snapshot?: Snapshot; error: string; selection: WorldSelection;
+}) {
+  const { view, id, kind, label } = selection;
+  return <section className="world-data" aria-label="World & Data">
+    <div className="breadcrumb-bar"><strong>{label}</strong></div>
     <div className="world-data-scroll">
       {error && <p role="alert">{error}</p>}
       {!snapshot && !error && <p role="status">Loading snapshot…</p>}
       {snapshot && <>
-        {view === "Entities" && <Entities entries={snapshot.entities ?? []} matches={matches} />}
-        {view === "Loot Tables" && <LootTables entries={snapshot.lootTables ?? []} matches={matches} catalog={catalog} select={select} />}
-        {view === "Villager Trades" && <VillagerTrades entries={snapshot.villagerTrades ?? []} matches={matches}
+        {view === "Entities" && <Entities entries={(snapshot.entities ?? []).filter((entry) => !id || entry.id === id)} />}
+        {view === "Loot Tables" && <LootTables entries={(snapshot.lootTables ?? []).filter((entry) => !id || entry.id === id)}
           catalog={catalog} select={select} />}
-        {view === "Worldgen" && <Worldgen worldgen={snapshot.worldgen} matches={matches} />}
+        {view === "Villager Trades" && <VillagerTrades entries={(snapshot.villagerTrades ?? []).filter((entry) => !id || entry.profession === id)}
+          catalog={catalog} select={select} />}
+        {view === "Worldgen" && <Worldgen worldgen={snapshot.worldgen} id={id} kind={kind} />}
       </>}
     </div>
   </section>;
@@ -49,8 +97,7 @@ function Badge({ id }: { id: string }) {
   return <span className="world-badge">{id}</span>;
 }
 
-function Entities({ entries, matches }: { entries: EntityEntry[]; matches: Matches }) {
-  const visible = entries.filter((entry) => matches(entry.id, entry.name, entry.category, entry.modId ?? ""));
+function Entities({ entries: visible }: { entries: EntityEntry[] }) {
   return visible.length ? <div className="world-card-grid">
     {visible.map((entry) => {
       const largest = Math.max(1.8, entry.width, entry.height);
@@ -72,8 +119,7 @@ function ItemSlot({ item, catalog, select }: ItemContext & { item: { item: strin
   return <Slot ingredient={{ item: item.item }} count={item.count} catalog={catalog} onSelect={select} />;
 }
 
-function LootTables({ entries, matches, ...items }: ItemContext & { entries: LootTableEntry[]; matches: Matches }) {
-  const visible = entries.filter((entry) => matches(entry.id) || entry.itemIds.some((id) => matches(id)));
+function LootTables({ entries: visible, ...items }: ItemContext & { entries: LootTableEntry[] }) {
   return visible.length ? <div className="world-card-grid">
     {visible.map((entry) => <article className="world-card" key={entry.id}>
       <h3><code>{entry.id}</code></h3>
@@ -85,11 +131,9 @@ function LootTables({ entries, matches, ...items }: ItemContext & { entries: Loo
   </div> : <p>No matching loot tables.</p>;
 }
 
-function VillagerTrades({ entries, matches, ...items }: ItemContext & { entries: VillagerTradeEntry[]; matches: Matches }) {
+function VillagerTrades({ entries, ...items }: ItemContext & { entries: VillagerTradeEntry[] }) {
   const professions = new Map<string, VillagerTradeEntry[]>();
   for (const entry of entries) {
-    if (!matches(entry.profession) && !entry.sampleOffers.some(({ costA, costB, result }) =>
-      matches(costA.item, costB?.item ?? "", result.item))) continue;
     const levels = professions.get(entry.profession) ?? [];
     levels.push(entry);
     professions.set(entry.profession, levels);
@@ -112,18 +156,18 @@ function VillagerTrades({ entries, matches, ...items }: ItemContext & { entries:
   </div> : <p>No matching villager trades.</p>;
 }
 
-function Worldgen({ worldgen, matches }: { worldgen?: WorldgenSummary; matches: Matches }) {
-  const [category, setCategory] = useState<keyof WorldgenSummary | "all">("all");
+function Worldgen({ worldgen, id, kind }: { worldgen?: WorldgenSummary; id?: string; kind?: keyof WorldgenSummary }) {
+  const [category, setCategory] = useState<keyof WorldgenSummary | "all">(kind ?? "all");
   const filtered = worldgenKinds.map((kind) => ({
     kind,
-    ids: (worldgen?.[kind] ?? []).filter((id) => matches(id)).sort(),
+    ids: (worldgen?.[kind] ?? []).filter((entry) => !id || entry === id).sort(),
   }));
   return <>
-    <div className="pills worldgen-filters" aria-label="Worldgen category">
+    {!kind && <div className="pills worldgen-filters" aria-label="Worldgen category">
       <button aria-pressed={category === "all"} onClick={() => setCategory("all")}>All</button>
       {filtered.map(({ kind, ids }) => <button key={kind} aria-pressed={category === kind}
         onClick={() => setCategory(kind)}>{worldgenLabels[kind]} ({ids.length})</button>)}
-    </div>
+    </div>}
     {filtered.filter(({ kind }) => category === "all" || category === kind).map(({ kind, ids }) =>
       <section className="worldgen-category" key={kind}>
         <h3>{worldgenLabels[kind]} ({ids.length})</h3>
