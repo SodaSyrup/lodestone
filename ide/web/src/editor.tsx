@@ -1,3 +1,4 @@
+import { itemRuleLists, matchObliteratorItem, type ObliteratorState, type OpenObliterator } from "./obliterator";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { RegistryDetail, RegistryKind, ReloadScope, BlockEntry, KubeJsReference } from "@lodestone/protocol";
 import { CopyKubeJs, RecipeCard, Slot, type KubeJsAction, type SelectEntry, type VisualCatalog } from "./visuals";
@@ -41,9 +42,66 @@ interface DetailProps {
   catalog: VisualCatalog;
   select: SelectEntry;
   onKubeJsAction?: KubeJsAction;
+  obliterator: ObliteratorState;
 }
 
-export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, select, onKubeJsAction }: DetailProps) {
+function itemRuleMatches(id: string, state: ObliteratorState) {
+  const { blacklisted, interactions, attacks, recipes } = matchObliteratorItem(id, state.summary?.config);
+  return [blacklisted, interactions, attacks, recipes];
+}
+
+function ObliteratorBadges({ id, state }: { id: string; state: ObliteratorState }) {
+  const matches = itemRuleMatches(id, state);
+  if (!matches.some((rules) => rules.length)) return null;
+  return <div className="obliterator-buttons">
+    {itemRuleLists.map(([key, , label], index) => {
+      const rules = matches[index]!;
+      return rules.length > 0 && <span className="obliterator-chip" key={key}>
+        {label}{rules.some((rule) => rule.startsWith("!")) && " (regex)"}
+      </span>;
+    })}
+  </div>;
+}
+
+function ObliteratorActions({ id, state }: { id: string; state: ObliteratorState }) {
+  const { summary, error, busy, toggle } = state;
+  if (!summary) return null;
+  const matches = itemRuleMatches(id, state);
+  return <div className="obliterator-item-actions" role="group" aria-label="Item Obliterator">
+    <strong>Item Obliterator</strong>
+    <div className="obliterator-buttons">
+      {itemRuleLists.map(([list, , label], index) => {
+        const exact = summary.config[list].includes(id);
+        const regex = matches[index]!.some((rule) => rule.startsWith("!"));
+        return <button key={list} type="button" aria-pressed={exact} disabled={busy || !!summary.parseError}
+          title={regex ? "A matching regex rule also applies. Edit it in the Item Obliterator sidebar." : undefined}
+          onClick={() => void toggle({ list, entry: id, enabled: !exact })}>
+          {index === 0 ? (exact ? "Un-obliterate" : "Obliterate") : label}
+        </button>;
+      })}
+    </div>
+    {(error || summary.parseError) && <p className="obliterator-warning" role="alert">{error ?? summary.parseError}</p>}
+  </div>;
+}
+
+function ObliteratorReferences({ id, state, open }: { id: string; state: ObliteratorState; open: OpenObliterator }) {
+  const { summary } = state;
+  const matches = itemRuleMatches(id, state);
+  if (!matches.some((rules) => rules.length)) return null;
+  return <section className="inspector-section obliterator-references">
+    <h2>Item Obliterator</h2>
+    {itemRuleLists.map(([key, label], index) => {
+      const rules = matches[index]!;
+      return rules.length > 0 && <div key={key}>
+        <strong>{label}</strong>
+        <ul>{rules.map((rule) => <li key={rule}><code>{rule}</code></li>)}</ul>
+      </div>;
+    })}
+    {summary?.relativePath && <button onClick={() => open(summary.relativePath!, summary.rootKind)}>Open JSON5</button>}
+  </section>;
+}
+
+export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, select, onKubeJsAction, obliterator }: DetailProps) {
   const recipe = "type" in entry ? entry : undefined;
   const item = "name" in entry ? entry : undefined;
   const tag = "entries" in entry ? entry : undefined;
@@ -59,12 +117,14 @@ export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, 
         <div className="eyebrow">{registryLabels[kind]}</div>
         <h1>{item?.name ?? output?.name ?? entry.id}</h1>
         <code>{entry.id}</code>
+        {item && <ObliteratorBadges id={item.id} state={obliterator} />}
       </div>
       {recipe && <CopyKubeJs key={recipe.id} id={recipe.id} onKubeJsAction={onKubeJsAction} />}
       {tag?.registry === "minecraft:item" && onKubeJsAction && <button className="entry-kubejs-action" onClick={() => {
         const id = window.prompt("Item ID", tag.entries[0] ?? "minecraft:stone")?.trim();
         if (id) void onKubeJsAction({ action: "add_tag", id, tagId: tag.id });
       }}>Add Item in KubeJS</button>}
+      {item && onKubeJsAction && <ObliteratorActions id={item.id} state={obliterator} />}
     </header>
     {item && onKubeJsAction && <div className="kubejs-actions item-kubejs-actions" role="group" aria-label="KubeJS actions">
       <strong>KubeJS</strong>
@@ -146,7 +206,8 @@ function KubeJsReferences({ id, revision, open }: { id: string; revision: string
   </section>;
 }
 
-export function Inspector({ detail: { entry, tags, recipes }, kind, catalog, select, onKubeJsAction, openKubeJsFile, kubeJsRevision }: DetailProps & {
+export function Inspector({ detail: { entry, tags, recipes }, kind, catalog, select, onKubeJsAction, openKubeJsFile, kubeJsRevision, obliterator, openObliterator }: DetailProps & {
+  openObliterator: OpenObliterator;
   openKubeJsFile: (file: KubeJsFile) => void;
   kubeJsRevision: string;
 }) {
@@ -166,6 +227,7 @@ export function Inspector({ detail: { entry, tags, recipes }, kind, catalog, sel
         <dt>Reload scope</dt><dd>{scope ? <Scope scope={scope} /> : "Unavailable"}</dd>
       </dl>
     </section>
+    {item && <ObliteratorReferences id={item.id} state={obliterator} open={openObliterator} />}
     <KubeJsReferences key={entry.id} id={entry.id} open={openKubeJsFile} revision={kubeJsRevision} />
     <section className="inspector-section">
       <h2>Related Tags <span>{tags.length}</span></h2>

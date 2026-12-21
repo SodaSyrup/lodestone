@@ -1,3 +1,4 @@
+import { matchObliteratorItem, type ObliteratorState } from "./obliterator";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { PROGRESSION_EXCLUDED_ITEMS, PROGRESSION_STAGES, type EquipmentProgressionResponse, type EquipmentTierEntry,
   type ItemEntry, type ModAuditEntry, type PackNoteEntry, type PakkuProject,
@@ -771,7 +772,8 @@ const directions: { value: ProgressionDirection; label: string }[] = [
 const toolPieces = ["pickaxe", "sword", "axe", "shovel", "hoe"] as const;
 const armorPieces = ["helmet", "chestplate", "leggings", "boots"] as const;
 
-function EquipmentCard({ tier, names, catalog, state, jump, compact }: {
+function EquipmentCard({ tier, names, catalog, state, jump, compact, obliterator }: {
+  obliterator: ObliteratorState;
   tier: EquipmentTierEntry;
   names: Map<string, string>;
   catalog: VisualCatalog;
@@ -780,8 +782,11 @@ function EquipmentCard({ tier, names, catalog, state, jump, compact }: {
   compact: boolean;
 }) {
   function slots(ids: (string | undefined)[]) {
-    return ids.map((id, index) => <Slot key={index} catalog={catalog} ingredient={id ? { item: id } : null}
-      onSelect={id ? (_, itemId) => jump(itemId) : undefined} />);
+    return ids.map((id, index) => {
+      const obliterated = id && matchObliteratorItem(id, obliterator.summary?.config).blacklisted.length > 0;
+      return <Slot key={index} catalog={catalog} ingredient={id ? { item: id } : null}
+        status={obliterated ? "Obliterated" : undefined} onSelect={id ? (_, itemId) => jump(itemId) : undefined} />;
+    });
   }
 
   return <article className={compact ? "equipment-card equipment-compact" : "equipment-card"}>
@@ -809,7 +814,8 @@ function EquipmentCard({ tier, names, catalog, state, jump, compact }: {
   </article>;
 }
 
-function ProgressionStages({ state, catalog, jump }: {
+function ProgressionStages({ state, catalog, jump, obliterator }: {
+  obliterator: ObliteratorState;
   state: ProgressionState;
   catalog: VisualCatalog;
   jump: (id: string) => void;
@@ -830,7 +836,7 @@ function ProgressionStages({ state, catalog, jump }: {
       const milestones = overview?.milestones.filter((entry) => milestoneStage(entry) === stage) ?? [];
       if (!board && !tiers.length) return null;
       const cards = tiers.map((tier) => <EquipmentCard key={tier.id} tier={tier} names={names} catalog={catalog}
-        state={state} jump={jump} compact={board} />);
+        state={state} jump={jump} compact={board} obliterator={obliterator} />);
       return <section className="stage-group" key={stage}>
         <header><h3>{stage}</h3>
           <small>{tiers.length} {tiers.length === 1 ? "tier" : "tiers"}
@@ -867,7 +873,9 @@ function ProgressionStages({ state, catalog, jump }: {
   </div>;
 }
 
-export function Progression({ state, catalog, select }: { state: ProgressionState; catalog: VisualCatalog; select: SelectEntry }) {
+export function Progression({ state, catalog, select, obliterator }: {
+  state: ProgressionState; catalog: VisualCatalog; select: SelectEntry; obliterator: ObliteratorState;
+}) {
   const [editItem, setEditItem] = useState<string>();
   const graph = state.data;
   const item = state.focus ? catalog.items.get(state.focus) ?? graph?.nodes.find((node) => node.item.id === graph.focus)?.item : undefined;
@@ -888,7 +896,7 @@ export function Progression({ state, catalog, select }: { state: ProgressionStat
       </div>
     </div>
     {state.saveError && <p className="graph-message pack-error" role="alert">{state.saveError}</p>}
-    {state.mode !== "Crafting Tree" ? <ProgressionStages state={state} catalog={catalog} jump={jump} /> : <>
+    {state.mode !== "Crafting Tree" ? <ProgressionStages state={state} catalog={catalog} jump={jump} obliterator={obliterator} /> : <>
       <header className="progression-toolbar">
         <div className="progression-title">
           {item && <ProgressionIcon item={item} />}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { BlockEntry, RegistryEntry, RegistryKind, Snapshot } from "@lodestone/protocol";
 import { getJson } from "./compare";
 import { Slot, type SelectEntry, type VisualCatalog } from "./visuals";
+import { matchObliteratorItem, type ObliteratorState } from "./obliterator";
 
 export const registryLabels = { items: "Items", tags: "Tags", recipes: "Recipes" } as const;
 export type ExplorerKind = RegistryKind | "blocks";
@@ -29,6 +30,7 @@ const paths = {
   chevron: "m7 4 5 5-5 5",
   folder: "M2 5h5l2 2h7v8H2z",
   kubejs: "m5 4-4 5 4 5m8-10 4 5-4 5M10 3 8 15",
+  obliterator: "M16 9a7 7 0 1 1-14 0 7 7 0 0 1 14 0zM4 4l10 10",
   terminal: "m3 5 4 4-4 4m6 0h6",
 };
 
@@ -57,7 +59,8 @@ export function EntryIcon({ kind, entry, catalog }: {
     : <Icon name={kind} />;
 }
 
-export function Explorer({ snapshot, catalog, active, select, loading, error }: {
+export function Explorer({ snapshot, catalog, active, select, loading, error, obliterator }: {
+  obliterator: ObliteratorState;
   snapshot?: Snapshot; catalog: VisualCatalog; active?: string; select: (kind: ExplorerKind, id: string, registry?: string) => void; loading: boolean; error: string;
 }) {
   const [filter, setFilter] = useState("");
@@ -113,10 +116,12 @@ export function Explorer({ snapshot, catalog, active, select, loading, error }: 
               </button>
               {show && entries.map((entry) => {
                 const key = entryKey(kind, entry.id, "registry" in entry ? entry.registry : undefined);
-                return <button className="tree-entry" key={key} aria-current={key === active ? "true" : undefined}
-                  title={"registry" in entry ? `${entry.id} · ${entry.registry}` : entry.id}
+                const obliterated = kind === "items" && matchObliteratorItem(entry.id, obliterator.summary?.config).blacklisted.length > 0;
+                return <button className={obliterated ? "tree-entry is-obliterated" : "tree-entry"} key={key} aria-current={key === active ? "true" : undefined}
+                  title={obliterated ? `${entry.id} · Obliterated` : "registry" in entry ? `${entry.id} · ${entry.registry}` : entry.id}
                   onClick={() => select(kind, entry.id, "registry" in entry ? entry.registry : undefined)}>
-                  {"defaultState" in entry ? <Icon name="blocks" /> : <EntryIcon kind={kind} entry={entry} catalog={catalog} />}<span>{entryName(entry.id)}</span>
+                  {"defaultState" in entry ? <Icon name="blocks" /> : <EntryIcon kind={kind} entry={entry} catalog={catalog} />}
+                  <span>{entryName(entry.id)}{obliterated && <span className="obliterator-dot" aria-label="Obliterated" />}</span>
                 </button>;
               })}
             </div>;

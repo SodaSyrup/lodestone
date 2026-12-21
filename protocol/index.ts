@@ -722,3 +722,36 @@ export interface GitDiffResult {
   commit?: string;
   diff: string;
 }
+
+export type ObliteratorListKey =
+  | "blacklisted_items"
+  | "only_disable_interactions"
+  | "only_disable_attacks"
+  | "only_disable_recipes"
+  | "blacklisted_nbt";
+
+export interface ObliteratorConfig {
+  configVersion: number;
+  blacklisted_items: string[];
+  blacklisted_nbt: string[];
+  only_disable_interactions: string[];
+  only_disable_attacks: string[];
+  only_disable_recipes: string[];
+  use_hashmap_optimizations: boolean;
+}
+
+export interface ObliteratorSummary {
+  detected: boolean;
+  modInstalled: boolean;
+  configPath: string | null;
+  relativePath: string | null;
+  rootKind: "pack" | "instance";
+  config: ObliteratorConfig;
+  parseError?: string;
+}
+
+export interface ObliteratorToggleRequest {
+  list: ObliteratorListKey;
+  entry: string;
+  enabled: boolean;
+}

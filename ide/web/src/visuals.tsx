@@ -38,18 +38,19 @@ function guiTexture(path: string, revision: string) {
   return `/api/texture?${new URLSearchParams({ path: `minecraft:gui/${path}`, v: revision })}`;
 }
 
-export function Slot({ ingredient, catalog, item, count, onSelect, decorative, output, inContainer }: {
+export function Slot({ ingredient, catalog, item, count, onSelect, decorative, output, inContainer, status }: {
   ingredient?: RecipeIngredient | null;
   catalog: VisualCatalog;
   item?: ItemEntry;
   count?: number;
   decorative?: boolean;
   output?: boolean;
+  status?: "Obliterated";
   inContainer?: boolean;
   onSelect?: SelectEntry;
 }) {
   const revision = useContext(AssetRevision);
-  const className = output ? "slot slot-output" : "slot";
+  const className = `slot${output ? " slot-output" : ""}${status ? " is-obliterated" : ""}`;
   const style = inContainer ? undefined : {
     "--slot-texture": `url("${guiTexture("sprites/container/slot", revision)}")`,
   } as CSSProperties;
@@ -69,6 +70,7 @@ export function Slot({ ingredient, catalog, item, count, onSelect, decorative, o
     {count !== undefined && count > 1 && <span className="slot-count">{count}</span>}
     <span className="item-tooltip" role="tooltip">
       <strong>{tagId ? `#${title}` : title}</strong>
+      {status && <span className="obliterator-chip">{status}</span>}
       <code>{tagId ? "#" : ""}{id}</code>
       <span className="item-namespace">{namespace}</span>
       {entry && <span>Max stack size {entry.maxStackSize}</span>}
@@ -77,7 +79,7 @@ export function Slot({ ingredient, catalog, item, count, onSelect, decorative, o
       {members && members.length > 6 && <span>{members.length - 6} more</span>}
     </span>
   </>;
-  const label = `${tagId ? "Tag " : ""}${title}, ${id}`;
+  const label = `${tagId ? "Tag " : ""}${title}, ${id}${status ? `, ${status}` : ""}`;
   return onSelect
     ? <button type="button" className={className} style={style} aria-label={label} onClick={() => onSelect(tagId ? "tags" : "items", id, tagId ? "minecraft:item" : undefined)}>{children}</button>
     : <span className={className} style={style} tabIndex={decorative ? undefined : 0} aria-label={label}>{children}</span>;

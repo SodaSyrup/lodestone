@@ -18,6 +18,7 @@ import { modAudit } from "./audit";
 import { equipmentProgression, progression } from "./progression";
 import { fileReloadScope, readWorkspaceFile, separatePack, workspaceRoot, writeWorkspaceFile } from "./files";
 import { createKubeJsScript, findKubeJsReferences, insertKubeJsSnippet, kubeJsScriptFile, kubeJsSummary, syncKubeJsScript } from "./kubejs";
+import { obliteratorFileWorkspace, obliteratorSummary, saveObliteratorConfig, syncObliteratorToInstance, toggleObliteratorEntry } from "./obliterator";
 import { WorkspaceWatcher } from "./watcher";
 import { analyzeOverlay, reconcileOverlay } from "./overlay";
 import { checkoutGitBranch, GitBranchExists, GitReleaseConflict, gitAction, gitCommitDetail, gitDiff, gitStatus, queueGitOperation, releaseGitVersion, validateBranchName } from "./git";
@@ -335,6 +336,9 @@ async function post(request: Request, path: string) {
   }
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return failure("Expected a JSON object.");
+  if (path === "/api/obliterator") return Response.json(saveObliteratorConfig(workspace, body, activeSnapshot().mods));
+  if (path === "/api/obliterator/toggle") return Response.json(toggleObliteratorEntry(workspace, body, activeSnapshot().mods));
+  if (path === "/api/obliterator/sync") return Response.json(syncObliteratorToInstance(workspace));
   if (path === "/api/platforms/check-updates") return Response.json(await checkPlatformUpdates(workspace.packPath, body.force === true));
   if (path === "/api/run-configs") return Response.json(saveRunConfigs(workspaceRoot(workspace), body));
   if (path === "/api/run-configs/execute") {
@@ -419,8 +423,9 @@ async function post(request: Request, path: string) {
     if (syncAndReload !== undefined && typeof syncAndReload !== "boolean") {
       return failure("Invalid sync and reload option.");
     }
-    const script = body.rootKind === undefined ? undefined : kubeJsScriptFile(workspace, file, body.rootKind);
-    const fileWorkspace = script?.kind === "instance" ? { ...workspace, packPath: null } : workspace;
+    const obliteratorWorkspace = obliteratorFileWorkspace(workspace, file, body.rootKind);
+    const script = obliteratorWorkspace || body.rootKind === undefined ? undefined : kubeJsScriptFile(workspace, file, body.rootKind);
+    const fileWorkspace = obliteratorWorkspace ?? (script?.kind === "instance" ? { ...workspace, packPath: null } : workspace);
     const scriptScope = script?.reloadScope;
     const scope = script ? (scriptScope === "SERVER_DATA" || scriptScope === "CLIENT_ASSETS" ? scriptScope : undefined)
       : fileReloadScope(workspace, file);
@@ -666,14 +671,16 @@ const server = Bun.serve({
       if (url.pathname === "/api/kubejs/references") {
         return Response.json({ references: findKubeJsReferences(workspace, url.searchParams.get("id") ?? "") });
       }
+      if (url.pathname === "/api/obliterator") return Response.json(obliteratorSummary(workspace, activeSnapshot().mods));
       if (url.pathname === "/api/kubejs") return Response.json(kubeJsSummary(workspace));
       if (url.pathname === "/api/file") {
         const path = url.searchParams.get("path");
         const rootKind = url.searchParams.get("rootKind");
-        const script = rootKind === null ? undefined : kubeJsScriptFile(workspace, path, rootKind);
-        const fileWorkspace = script?.kind === "instance" ? { ...workspace, packPath: null } : workspace;
+        const obliteratorWorkspace = obliteratorFileWorkspace(workspace, path, rootKind);
+        const script = obliteratorWorkspace || rootKind === null ? undefined : kubeJsScriptFile(workspace, path, rootKind);
+        const fileWorkspace = obliteratorWorkspace ?? (script?.kind === "instance" ? { ...workspace, packPath: null } : workspace);
         const file = readWorkspaceFile(fileWorkspace, path);
-        return Response.json(script ? { ...file, rootKind, reloadScope: script.reloadScope } : file);
+        return Response.json(script || obliteratorWorkspace ? { ...file, rootKind, reloadScope: script?.reloadScope } : file);
       }
       if (url.pathname === "/api/overlay") {
         const { summary } = await overlay();

@@ -17,6 +17,7 @@ import { WorkspaceDialog } from "./workspace";
 import { PrismDialog } from "./prism-panel";
 import { PakkuDialog, pakkuLoaderLabels, usePakku } from "./pakku-panel";
 import { errorScript, KubeJsErrors, KubeJsSidebar, type KubeJsFile } from "./kubejs-panel";
+import { itemRuleLists, ObliteratorSidebar, useObliterator, type OpenObliterator } from "./obliterator";
 import { WorkspaceFile } from "./workspace-file";
 import { Overlay } from "./overlay";
 import { BlockstateEditor } from "./blockstate-editor";
@@ -40,7 +41,7 @@ type Panel = "pending" | "overlay" | "git" | "output" | "problems";
 const fileKey = "workspace-file";
 const sidebarLabels = {
   explorer: "Explorer", search: "Search", compare: "Compare Versions", git: "Source Control",
-  mods: "Mods", progression: "Progression", world: "World & Data", kubejs: "KubeJS",
+  mods: "Mods", progression: "Progression", world: "World & Data", kubejs: "KubeJS", obliterator: "Item Obliterator",
 } as const;
 type SidebarView = keyof typeof sidebarLabels;
 type DocumentTab = { key: string; label: string } & (
@@ -92,6 +93,12 @@ function App() {
   const [workspaceRevision, setWorkspaceRevision] = useState(Date.now);
   const [workspaceConfig, setWorkspaceConfig] = useState<WorkspaceConfig>();
   const git = useGit(workspaceRevision);
+  const obliterator = useObliterator(workspaceRevision, revision);
+  const obliteratorConfig = obliterator.summary?.config;
+  const obliteratorCount = obliteratorConfig
+    ? itemRuleLists.reduce((count, [list]) => count + obliteratorConfig[list].length, obliteratorConfig.blacklisted_nbt.length)
+    : 0;
+  const openObliterator: OpenObliterator = (path, root) => { void openFile(path, true, root); };
   const gitCount = git.status?.files.length ?? 0;
   const [sidebarView, setSidebarView] = useState<SidebarView>("explorer");
   const [visitedViews, setVisitedViews] = useState<SidebarView[]>([]);
@@ -610,6 +617,7 @@ function App() {
       { label: "Prism Launcher...", run: openPrism },
       { label: "Pakku...", run: openPakku },
       { label: "Git Source Control", run: () => showSidebar("git") },
+      { label: "Item Obliterator", run: () => showSidebar("obliterator") },
       null,
       { label: "Rescan Pack & JARs", disabled: busy || !(packPath || instancePath), run: () => runWorkspaceAction("rescan") },
       { label: "New Version...", disabled: busy || !activeId, run: () => setModal("version") },
@@ -650,7 +658,8 @@ function App() {
         {(Object.keys(sidebarLabels) as SidebarView[]).map((view) => <button key={view}
           aria-label={view === "git" ? `Source Control, ${gitCount} changed files` : view === "mods" && modAlertCount > 0
             ? `Mods, ${modUpdateCount} updates, ${orphanCount} orphan libraries` : view === "kubejs" && kubeJsErrorCount > 0
-            ? `KubeJS, ${kubeJsErrorCount} script errors` : sidebarLabels[view]}
+            ? `KubeJS, ${kubeJsErrorCount} script errors` : view === "obliterator" && obliteratorCount > 0
+            ? `Item Obliterator, ${obliteratorCount} rules` : sidebarLabels[view]}
           title={sidebarLabels[view]} aria-pressed={sidebarOpen && sidebarView === view}
           onClick={() => {
             showSidebar(view, true);
@@ -658,6 +667,7 @@ function App() {
           }}><Icon name={view} />
           {view === "git" && gitCount > 0 && <span className="activity-count">{gitCount}</span>}
           {view === "mods" && modAlertCount > 0 && <span className="activity-count">{modAlertCount}</span>}
+          {view === "obliterator" && obliteratorCount > 0 && <span className="activity-count">{obliteratorCount}</span>}
           {view === "kubejs" && kubeJsErrorCount > 0 && <span className="activity-count kubejs-count">{kubeJsErrorCount}</span>}
         </button>)}
         <button aria-label={`Pending Changes (${pending.length})`} title="Pending Changes"
@@ -667,7 +677,7 @@ function App() {
       <aside className="left-sidebar" aria-label={sidebarLabels[sidebarView]} hidden={!sidebarOpen}>
         <div className="sidebar-heading">{sidebarLabels[sidebarView]}</div>
         <div className="sidebar-view" hidden={sidebarView !== "explorer"}>
-          <Explorer snapshot={snapshot} active={selected} catalog={catalog} select={select}
+          <Explorer obliterator={obliterator} snapshot={snapshot} active={selected} catalog={catalog} select={select}
             loading={!!activeId && !snapshotError} error={snapshotError || statusError} />
         </div>
         {visitedViews.includes("search") && <div className="sidebar-view" hidden={sidebarView !== "search"}>
@@ -703,6 +713,11 @@ function App() {
               openKubeJsFile(created);
             }} />
         </div>}
+        {visitedViews.includes("obliterator") && <div className="sidebar-view" hidden={sidebarView !== "obliterator"}>
+          <ObliteratorSidebar key={workspaceRevision} state={obliterator} catalog={catalog} select={select}
+            open={openObliterator} canCreate={!!(packPath || instancePath)}
+            canSync={!!(packPath && instancePath && packPath !== instancePath)} />
+        </div>}
         {visitedViews.includes("world") && <div className="sidebar-view" hidden={sidebarView !== "world"}>
           <WorldSidebar snapshot={snapshot} error={snapshotError || statusError} open={(selection) =>
             openDocument({ key: JSON.stringify(["world", selection.view, selection.kind, selection.id]),
@@ -735,7 +750,7 @@ function App() {
                   {snapshot ? "Block not found in this snapshot." : snapshotError || "Loading block…"}
                 </p>
               : detail ? <div className={`editor-content mode-${entry.mode.toLowerCase()}`}>
-              {entry.mode !== "JSON" && <VisualEditor detail={detail} kind={entry.kind} catalog={catalog} select={select}
+              {entry.mode !== "JSON" && <VisualEditor obliterator={obliterator} detail={detail} kind={entry.kind} catalog={catalog} select={select}
                 onKubeJsAction={packPath || instancePath ? onKubeJsAction : undefined} />}
               {entry.mode !== "Visual" && <JsonPane key={entry.key} entry={detail.entry} />}
             </div> : <p className="pane-message" role={detailError ? "alert" : "status"}>{detailError ?? "Loading entry…"}</p>}
@@ -746,7 +761,10 @@ function App() {
         </div>
         {file && <div className="file-document" hidden={!fileActive}>
           <WorkspaceFile key={JSON.stringify([file.root, file.path, file.revision])} {...file} canReload={live && (file.reloadScope === "SERVER_DATA" || file.reloadScope === "CLIENT_ASSETS")}
-            scriptErrors={scriptErrors} onDirty={setFileDirty} onSaved={() => setKubeJsRevision((value) => value + 1)} />
+            scriptErrors={scriptErrors} onDirty={setFileDirty} onSaved={() => {
+              setKubeJsRevision((value) => value + 1);
+              if (file.path.split("/").at(-1) === "item_obliterator.json5") obliterator.refresh();
+            }} />
         </div>}
         {editor?.kind === "git" && <GitDiff key={editor.key} selection={editor.selection} git={git}
           openFile={async (path) => { await openFile(path, true); }} />}
@@ -757,7 +775,7 @@ function App() {
         </div>}
         {editor?.kind === "world" && <WorldData key={editor.key} selection={editor.selection} snapshot={snapshot}
           error={snapshotError || statusError} catalog={catalog} select={select} />}
-        {editor?.kind === "progression" && <Progression state={progression} catalog={catalog} select={select} />}
+        {editor?.kind === "progression" && <Progression obliterator={obliterator} state={progression} catalog={catalog} select={select} />}
         {editor?.kind === "compare" && <div className="compare-document">
           <Compare key={editor.key} {...editor.comparison} revision={revision}
             onSelect={(id, kind, entryId, registry) => void switchSnapshot(id, makeTab(kind, entryId, registry))} />
@@ -767,7 +785,7 @@ function App() {
         <div className="sidebar-heading">References &amp; Metadata</div>
         <div className="sidebar-scroll">
           {detail && entry && entry.kind !== "blocks" && !editor && !fileActive
-            ? <Inspector detail={detail} kind={entry.kind} catalog={catalog} select={select}
+            ? <Inspector obliterator={obliterator} openObliterator={openObliterator} detail={detail} kind={entry.kind} catalog={catalog} select={select}
               openKubeJsFile={openKubeJsFile} kubeJsRevision={`${workspaceRevision}:${kubeJsRevision}`}
               onKubeJsAction={packPath || instancePath ? onKubeJsAction : undefined} />
             : <p className="pane-message">{editor?.kind === "compare" ? "Open a changed entry to view its references." : "Select an entry to view its references."}</p>}
