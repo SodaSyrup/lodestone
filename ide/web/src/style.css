@@ -814,3 +814,14 @@ dialog form, dialog label { display: grid; gap: 8px; }
   overflow-wrap: anywhere;
 }
 .pakku-project-actions .prism-actions { align-items: center; }
+
+.kubejs-count { background: var(--removed); }
+.kubejs-group summary .scope { float: right; }
+.kubejs-root { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kubejs-errors { margin: 0; padding: 0; list-style: none; }
+.kubejs-errors li { display: grid; gap: 3px; padding: 6px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.kubejs-errors li > span { color: var(--removed); }
+.kubejs-errors .reference-link { justify-self: start; text-align: left; }
+.recipe-copy { display: grid; justify-items: end; gap: 4px; flex-shrink: 0; }
+.entry-heading .recipe-copy { margin-left: auto; }
+.recipe-copy span { color: var(--muted); font-size: 11px; }

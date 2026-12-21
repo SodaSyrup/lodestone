@@ -7,6 +7,33 @@ export const RELOAD_SCOPES = [
   "GAME_RESTART",
 ] as const;
 export type ReloadScope = (typeof RELOAD_SCOPES)[number];
+export type KubeJsScriptBucket = "startup_scripts" | "server_scripts" | "client_scripts";
+
+export interface KubeJsScriptEntry {
+  path: string;
+  relativePath: string;
+  name: string;
+  bucket: KubeJsScriptBucket;
+  reloadScope: ReloadScope;
+  root: "pack" | "instance";
+  sizeBytes: number;
+}
+
+export interface KubeJsLogError {
+  bucket: KubeJsScriptBucket;
+  file?: string;
+  line?: number;
+  message: string;
+}
+
+export interface KubeJsSummary {
+  detected: boolean;
+  rootPath: string | null;
+  rootKind: "pack" | "instance";
+  scripts: KubeJsScriptEntry[];
+  errors: KubeJsLogError[];
+}
+
 export type Loader = "fabric" | "neoforge";
 export type PakkuLoader = Loader | "forge" | "quilt";
 
@@ -84,6 +111,42 @@ export interface BlockEntry {
   modId?: string;
   properties: BlockProperty[];
   defaultState: Record<string, string>;
+  blockEntityType?: string;
+  destroyTime?: number;
+  explosionResistance?: number;
+  lightEmission?: number;
+  requiresCorrectTool?: boolean;
+}
+
+export interface BlockModelFace {
+  texture: string;
+  uv?: [number, number, number, number];
+  rotation?: number;
+  tintindex?: number;
+}
+
+export interface BlockModelElement {
+  from: [number, number, number];
+  to: [number, number, number];
+  rotation?: {
+    origin: [number, number, number];
+    axis: "x" | "y" | "z";
+    angle: number;
+    rescale?: boolean;
+  };
+  shade?: boolean;
+  faces: Partial<Record<"down" | "up" | "north" | "south" | "west" | "east", BlockModelFace>>;
+}
+
+export interface BlockModelPart {
+  x: number;
+  y: number;
+  uvlock: boolean;
+  elements: BlockModelElement[];
+}
+
+export interface ResolvedBlockModel {
+  parts: BlockModelPart[];
 }
 
 export interface EntityEntry {
@@ -141,6 +204,8 @@ export interface RunConfig {
   name: string;
   kind: RunConfigKind;
   instanceDir?: string;
+  world?: string;
+  background?: boolean;
   syncBeforeLaunch?: boolean;
   reloadScope?: ReloadRequest["scope"];
   pakkuAction?: "fetch" | "update" | "export";
@@ -328,6 +393,8 @@ export interface WorkspaceConfig {
   prismRoot: string | null;
   prismExecutable?: string | null;
   prismTestGroup?: string | null;
+  prismDefaultWorld?: string | null;
+  autoConnectBridge?: boolean;
 }
 
 export interface PrismInstance {
@@ -339,6 +406,7 @@ export interface PrismInstance {
   loaderVersion: string | null;
   hasBridge: boolean;
   bridgeInstalled: boolean;
+  worlds: string[];
   minMemoryMb?: number;
   maxMemoryMb?: number;
   javaPath?: string;

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  PROTOCOL_VERSION, RELOAD_SCOPES, type InspectorEvent, type InspectorStatus, type Snapshot,
+  PROTOCOL_VERSION, RELOAD_SCOPES, type InspectorEvent, type InspectorStatus, type KubeJsSummary, type Snapshot,
   type CreateVersionRequest, type CreateVersionResult, type ReleaseVersionRequest, type ReleaseVersionResult, type SnapshotMetadata, type RegistryDetail, type ReloadScope, type WorkspaceConfig,
 } from "@lodestone/protocol";
 import { Compare, CompareSidebar, getJson, snapshotLabel, type Comparison } from "./compare";
@@ -16,6 +16,7 @@ import { RunToolbar } from "./run-config";
 import { WorkspaceDialog } from "./workspace";
 import { PrismDialog } from "./prism-panel";
 import { PakkuDialog, pakkuLoaderLabels, usePakku } from "./pakku-panel";
+import { KubeJsErrors, KubeJsSidebar, type KubeJsFile } from "./kubejs-panel";
 import { WorkspaceFile } from "./workspace-file";
 import { Overlay } from "./overlay";
 import { BlockstateEditor } from "./blockstate-editor";
@@ -39,7 +40,7 @@ type Panel = "pending" | "overlay" | "output" | "problems";
 const fileKey = "workspace-file";
 const sidebarLabels = {
   explorer: "Explorer", search: "Search", compare: "Compare Versions", git: "Source Control",
-  mods: "Mods", progression: "Progression", world: "World & Data",
+  mods: "Mods", progression: "Progression", world: "World & Data", kubejs: "KubeJS",
 } as const;
 type SidebarView = keyof typeof sidebarLabels;
 type DocumentTab = { key: string; label: string } & (
@@ -79,7 +80,7 @@ function App() {
   const [detailData, setDetailData] = useState<{ key: string; detail?: RegistryDetail; error?: string }>();
   const [tabState, setTabState] = useState<Record<string, { tabs: EntryTab[]; selected: string }>>({});
   const [documents, setDocuments] = useState<DocumentTab[]>([]);
-  const [file, setFile] = useState<{ path: string; content: string; root: string; revision: number; reloadScope?: ReloadScope }>();
+  const [file, setFile] = useState<{ path: string; content: string; root: string; rootKind?: KubeJsFile["root"]; revision: number; reloadScope?: ReloadScope }>();
   const [fileActive, setFileActive] = useState(false);
   const [fileDirty, setFileDirty] = useState(false);
   const fileRequest = useRef(0);
@@ -127,6 +128,37 @@ function App() {
   const orphanCount = mods.entries?.filter(({ isOrphanLibrary }) => isOrphanLibrary).length ?? 0;
   const modAlertCount = modUpdateCount + orphanCount;
 
+  const [kubeJs, setKubeJs] = useState<KubeJsSummary>();
+  const [kubeJsError, setKubeJsError] = useState("");
+  const [kubeJsRevision, setKubeJsRevision] = useState(0);
+  const kubeJsErrorCount = kubeJs?.errors.length ?? 0;
+  const bridgeProblems = output.filter(({ error }) => error);
+
+  useEffect(() => {
+    setKubeJs(undefined);
+    setKubeJsError("");
+  }, [workspaceRevision]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const summary = await getJson<KubeJsSummary>("/api/kubejs", controller.signal);
+        if (!controller.signal.aborted) {
+          setKubeJs(summary);
+          setKubeJsError("");
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) setKubeJsError((error as Error).message);
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(refresh, 5000);
+      }
+    }
+    void refresh();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [workspaceRevision, kubeJsRevision]);
+
   useEffect(() => {
     const controller = new AbortController();
     void getJson<WorkspaceConfig>("/api/workspace", controller.signal).then((config) => {
@@ -141,8 +173,12 @@ function App() {
     if (fileFocusRequest) fileInput.current?.focus();
   }, [fileFocusRequest]);
 
-  async function openFile(path: string, refresh = false) {
-    if (path === file?.path && (!refresh || fileDirty)) {
+  function openKubeJsFile({ relativePath, root }: KubeJsFile) {
+    void openFile(relativePath, false, root);
+  }
+
+  async function openFile(path: string, refresh = false, rootKind?: KubeJsFile["root"]) {
+    if (path === file?.path && rootKind === file.rootKind && (!refresh || fileDirty)) {
       focusTab(fileKey);
       if (window.innerWidth <= 620) setSidebarOpen(false);
       return;
@@ -151,7 +187,9 @@ function App() {
     const request = ++fileRequest.current;
     setNotice("");
     try {
-      const next = await getJson<Omit<NonNullable<typeof file>, "revision">>(`/api/file?${new URLSearchParams({ path })}`);
+      const params = new URLSearchParams({ path });
+      if (rootKind) params.set("rootKind", rootKind);
+      const next = await getJson<Omit<NonNullable<typeof file>, "revision">>(`/api/file?${params}`);
       if (request !== fileRequest.current) return;
       setFile({ ...next, revision: request });
       setFileDirty(false);
@@ -561,7 +599,8 @@ function App() {
       <nav className="activity-bar" aria-label="Workbench views">
         {(Object.keys(sidebarLabels) as SidebarView[]).map((view) => <button key={view}
           aria-label={view === "git" ? `Source Control, ${gitCount} changed files` : view === "mods" && modAlertCount > 0
-            ? `Mods, ${modUpdateCount} updates, ${orphanCount} orphan libraries` : sidebarLabels[view]}
+            ? `Mods, ${modUpdateCount} updates, ${orphanCount} orphan libraries` : view === "kubejs" && kubeJsErrorCount > 0
+            ? `KubeJS, ${kubeJsErrorCount} script errors` : sidebarLabels[view]}
           title={sidebarLabels[view]} aria-pressed={sidebarOpen && sidebarView === view}
           onClick={() => {
             showSidebar(view, true);
@@ -569,6 +608,7 @@ function App() {
           }}><Icon name={view} />
           {view === "git" && gitCount > 0 && <span className="activity-count">{gitCount}</span>}
           {view === "mods" && modAlertCount > 0 && <span className="activity-count">{modAlertCount}</span>}
+          {view === "kubejs" && kubeJsErrorCount > 0 && <span className="activity-count kubejs-count">{kubeJsErrorCount}</span>}
         </button>)}
         <button aria-label={`Pending Changes (${pending.length})`} title="Pending Changes"
           aria-pressed={panelOpen && panel === "pending"} onClick={showPending}><Icon name="pending" />
@@ -605,6 +645,14 @@ function App() {
         </div>}
         {visitedViews.includes("progression") && <div className="sidebar-view" hidden={sidebarView !== "progression"}>
           <ProgressionSidebar state={progression} catalog={catalog} open={openProgression} />
+        </div>}
+        {visitedViews.includes("kubejs") && <div className="sidebar-view" hidden={sidebarView !== "kubejs"}>
+          <KubeJsSidebar key={workspaceRevision} summary={kubeJs} error={kubeJsError} canCreate={!!(packPath || instancePath)}
+            active={fileActive && file?.rootKind ? { relativePath: file.path, root: file.rootKind } : undefined}
+            open={openKubeJsFile} onCreate={(created) => {
+              setKubeJsRevision((value) => value + 1);
+              openKubeJsFile(created);
+            }} />
         </div>}
         {visitedViews.includes("world") && <div className="sidebar-view" hidden={sidebarView !== "world"}>
           <WorldSidebar snapshot={snapshot} error={snapshotError || statusError} open={(selection) =>
@@ -647,8 +695,8 @@ function App() {
           </p></div>}
         </div>
         {file && <div className="file-document" hidden={!fileActive}>
-          <WorkspaceFile key={JSON.stringify([file.root, file.path, file.revision])} {...file} canReload={live && !!file.reloadScope}
-            onDirty={setFileDirty} />
+          <WorkspaceFile key={JSON.stringify([file.root, file.path, file.revision])} {...file} canReload={live && (file.reloadScope === "SERVER_DATA" || file.reloadScope === "CLIENT_ASSETS")}
+            onDirty={setFileDirty} onReload={() => setKubeJsRevision((value) => value + 1)} />
         </div>}
         {editor?.kind === "git" && <GitDiff key={editor.key} selection={editor.selection} status={git.status} />}
         {editor?.kind === "mods" && <div className="pack-document mod-document">
@@ -678,15 +726,18 @@ function App() {
         <button aria-pressed={panel === "pending"} onClick={() => setPanel("pending")}>Pending Changes <span>{pending.length}</span></button>
         <button aria-pressed={panel === "overlay"} onClick={() => setPanel("overlay")}>Overlay</button>
         <button aria-pressed={panel === "output"} onClick={() => setPanel("output")}>Bridge Output</button>
-        <button aria-pressed={panel === "problems"} onClick={() => setPanel("problems")}>Problems <span>{output.filter(({ error }) => error).length}</span></button>
+        <button aria-pressed={panel === "problems"} onClick={() => setPanel("problems")}>Problems <span>{bridgeProblems.length + kubeJsErrorCount}</span></button>
         <button className="icon-button panel-close" aria-label="Close Bottom Panel" title="Close Bottom Panel"
           onClick={() => setPanelOpen(false)}><Icon name="close" /></button>
       </div>
       <div className="panel-body">
         {panel === "pending" && <PendingChanges fileInput={fileInput} status={status} busy={busy} reload={reload} openFile={openFile} />}
         {panel === "overlay" && <Overlay revision={revision} live={live} />}
-        {(panel === "output" || panel === "problems") && <BridgeOutput output={panel === "output" ? output : output.filter(({ error }) => error)}
-          empty={panel === "output" ? "Waiting for Bridge events." : "No problems reported."} />}
+        {panel === "output" && <BridgeOutput output={output} empty="Waiting for Bridge events." />}
+        {panel === "problems" && <>
+          {!!kubeJs?.errors.length && <KubeJsErrors errors={kubeJs.errors} scripts={kubeJs.scripts} open={openKubeJsFile} />}
+          {(bridgeProblems.length > 0 || !kubeJsErrorCount) && <BridgeOutput output={bridgeProblems} empty="No problems reported." />}
+        </>}
       </div>
     </section>}
     <footer className="status-bar">

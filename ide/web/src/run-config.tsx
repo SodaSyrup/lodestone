@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { RunConfig, RunConfigExecutionResult, RunConfigKind, RunConfigState } from "@lodestone/protocol";
+import type { PrismListResponse, WorkspaceConfig, RunConfig, RunConfigExecutionResult, RunConfigKind, RunConfigState } from "@lodestone/protocol";
 import { postJson } from "./api";
 import { getJson } from "./compare";
+import { isLinked } from "./prism-panel";
 
 const endpoint = "/api/run-configs";
 const kindLabels: Record<RunConfigKind, string> = {
@@ -90,8 +91,28 @@ export function RunConfigDialog({ state, save, close }: {
   const [argumentsText, setArgumentsText] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [prism, setPrism] = useState<{ list: PrismListResponse; workspace: WorkspaceConfig }>();
   const selected = configs.find(({ id }) => id === selectedId);
   useEffect(() => { dialog.current?.showModal(); }, []);
+
+  const showPrism = selected?.kind === "prism_launch";
+  useEffect(() => {
+    if (!showPrism) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void Promise.all([
+      getJson<PrismListResponse>("/api/prism/instances", signal),
+      getJson<WorkspaceConfig>("/api/workspace", signal),
+    ]).then(([list, workspace]) => {
+      if (!signal.aborted) setPrism({ list, workspace });
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [showPrism]);
+
+  const prismInstance = prism?.list.groups.flatMap(({ instances }) => instances).find((instance) =>
+    selected?.instanceDir
+      ? selected.instanceDir === instance.id || isLinked(instance, prism.list.root, selected.instanceDir)
+      : isLinked(instance, prism.list.root, prism.workspace.instancePath));
 
   function update(patch: Partial<RunConfig>) {
     setConfigs((current) => current.map((item) => item.id === selectedId ? { ...item, ...patch } : item));
@@ -182,6 +203,18 @@ export function RunConfigDialog({ state, save, close }: {
             <label>Prism instance folder
               <input maxLength={255} placeholder="Use the workspace instance" value={selected.instanceDir ?? ""}
                 onChange={(event) => update({ instanceDir: event.target.value || undefined })} />
+            </label>
+            <label>Boot Directly Into World
+              <input list="run-config-worlds" placeholder={prism?.workspace.prismDefaultWorld ?? "New World"}
+                value={selected.world ?? ""} onChange={(event) => update({ world: event.target.value || undefined })} />
+            </label>
+            <datalist id="run-config-worlds">
+              {prismInstance?.worlds.map((world) => <option key={world} value={world} />)}
+            </datalist>
+            <label className="run-config-check">
+              <input type="checkbox" checked={selected.background ?? false}
+                onChange={(event) => update({ background: event.target.checked })} />
+              Run in Background
             </label>
             <label className="run-config-check">
               <input type="checkbox" checked={selected.syncBeforeLaunch ?? false}

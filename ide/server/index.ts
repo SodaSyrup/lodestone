@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import { PROGRESSION_EXCLUDED_ITEMS, type CreateVersionResult, type InspectorEvent, type InspectorStatus,
+import { BRIDGE_CONNECTION_FILE, PROGRESSION_EXCLUDED_ITEMS, type CreateVersionResult, type InspectorEvent, type InspectorStatus,
   type PakkuSyncResult, type ReleaseVersionRequest, type ReleaseVersionResult, type ReloadRequest, type RunConfig,
   type RunConfigExecutionResult, type WorkspaceConfig } from "@lodestone/protocol";
 import { sampleChanges, sampleMods, sampleSnapshots } from "./sample";
@@ -17,11 +17,12 @@ import { loadEquipmentStages, loadMilestones, loadNotes, saveEquipmentStage, sav
 import { modAudit } from "./audit";
 import { equipmentProgression, progression } from "./progression";
 import { fileReloadScope, readWorkspaceFile, separatePack, workspaceRoot, writeWorkspaceFile } from "./files";
+import { createKubeJsScript, kubeJsScriptFile, kubeJsSummary, syncKubeJsScript } from "./kubejs";
 import { WorkspaceWatcher } from "./watcher";
 import { analyzeOverlay, reconcileOverlay } from "./overlay";
 import { checkoutGitBranch, GitBranchExists, GitReleaseConflict, gitAction, gitDiff, gitStatus, queueGitOperation, releaseGitVersion, validateBranchName } from "./git";
-import { launchPrism, runPakku, start } from "./cli";
-import { assetSetupStatus, resolveIcon, resolveTexture, validateMinecraftJar } from "./assets";
+import { launchPrism, runPakku, start, validatePrismWorld } from "./cli";
+import { assetSetupStatus, resolveBlockModel, resolveIcon, resolveTexture, validateMinecraftJar } from "./assets";
 import { scanWorkspaceSnapshot } from "./static-scan";
 import { loadRunConfigs, saveRunConfigs } from "./run-configs";
 
@@ -35,6 +36,8 @@ function parseWorkspace(value: unknown): WorkspaceConfig {
     instancePath: string(saved.instancePath) ?? null,
     prismRoot: string(saved.prismRoot) ?? null,
     prismExecutable: string(saved.prismExecutable) ?? null,
+    prismDefaultWorld: string(saved.prismDefaultWorld) ?? null,
+    autoConnectBridge: saved.autoConnectBridge !== false,
     prismTestGroup: validGroup(saved.prismTestGroup) ? string(saved.prismTestGroup) ?? null : null,
   };
 }
@@ -91,6 +94,8 @@ else if (!workspaceRoot(workspace) && store.activeId.startsWith("workspace-")) s
 const dist = resolve(import.meta.dir, "../web/dist");
 let bridge: BridgeClient | undefined;
 let connecting = false;
+let pollingBridge = false;
+let waitingForWorld = false;
 let refresh = Promise.resolve();
 let workspaceGeneration = 0;
 const watcher = new WorkspaceWatcher(
@@ -134,13 +139,28 @@ function publish(event: InspectorEvent = { type: "status", payload: status() }) 
   server.publish("inspector", JSON.stringify(event));
 }
 
-async function connectBridge(instancePath: string) {
+function refreshLiveSnapshot(client: BridgeClient) {
+  const operation = refresh.then(async () => {
+    if (bridge !== client || !client.live) return;
+    const snapshot = await client.snapshot();
+    if (bridge !== client || !client.live) return;
+    store.save(snapshot);
+    publish();
+  });
+  refresh = operation.catch(() => publish({
+    type: "log_error", payload: { message: "Could not refresh the live snapshot." },
+  }));
+  return operation;
+}
+
+async function connectBridge(instancePath: string, readyClient?: BridgeClient) {
   if (connecting) throw new Error("A bridge connection is already in progress.");
   connecting = true;
   let next: BridgeClient | undefined;
   const generation = workspaceGeneration;
   try {
-    const client = await BridgeClient.fromPath(instancePath);
+    const client = readyClient ?? await BridgeClient.fromPath(instancePath);
+    const worldReady = !!readyClient || await client.worldReady().catch(() => false);
     next = client;
     const previous = store.header(client.snapshotId);
     const predictions = previous
@@ -151,13 +171,7 @@ async function connectBridge(instancePath: string) {
       if (bridge !== client) return;
       publish(event);
       if (event.type === "registry_diff" || (event.type === "reload_finished" && event.payload?.success)) {
-        refresh = refresh.then(async () => {
-          if (bridge !== client || !client.live) return;
-          const snapshot = await client.snapshot();
-          if (bridge !== client) return;
-          store.save(snapshot);
-          publish();
-        }).catch(() => publish({ type: "log_error", payload: { message: "Could not refresh the live snapshot." } }));
+        void refreshLiveSnapshot(client).catch(() => {});
       }
     }, () => {
       if (bridge === client) publish();
@@ -166,6 +180,7 @@ async function connectBridge(instancePath: string) {
     store.save(snapshot, true);
     bridge?.close();
     bridge = client;
+    waitingForWorld = !worldReady;
     reconciliationIssues = reconcileOverlay(predictions, snapshot);
     publish();
   } catch (error) {
@@ -196,7 +211,9 @@ async function executeRunConfig(config: RunConfig): Promise<RunConfigExecutionRe
         const instanceDir = config.instanceDir ??
           (folder === "minecraft" || folder === ".minecraft" ? basename(dirname(path)) : folder);
         if (config.syncBeforeLaunch && separatePack(workspace)) syncOverrides(workspace);
-        const result = await launchPrism(workspace, { instanceDir }, cliOutput);
+        const result = await launchPrism(workspace, {
+          instanceDir, world: config.world ?? workspace.prismDefaultWorld ?? undefined, background: config.background,
+        }, cliOutput);
         if ("running" in result) return { ...identity, ok: true, message: "Prism Launcher started." };
         return { ...identity, ok: result.ok, exitCode: result.exitCode,
           message: result.ok ? "Prism Launcher exited." : `Prism Launcher exited with code ${result.exitCode}.` };
@@ -373,6 +390,13 @@ async function post(request: Request, path: string) {
       if (value !== null && !validGroup(value)) return failure("Enter a valid Prism group.");
       changes.prismTestGroup = string(value) ?? null;
     }
+    if (Object.hasOwn(body, "prismDefaultWorld")) {
+      changes.prismDefaultWorld = body.prismDefaultWorld === null ? null : validatePrismWorld(body.prismDefaultWorld);
+    }
+    if (Object.hasOwn(body, "autoConnectBridge")) {
+      if (typeof body.autoConnectBridge !== "boolean") return failure("Use a boolean for automatic bridge connection.");
+      changes.autoConnectBridge = body.autoConnectBridge;
+    }
     const scan = ["packPath", "instancePath", "minecraftJarPath"].some((key) => Object.hasOwn(body, key));
     const selection = { ...workspace, ...changes };
     const updated = workspaceRoot(selection) === workspaceRoot(workspace)
@@ -381,23 +405,36 @@ async function post(request: Request, path: string) {
     saveWorkspace(updated, scan);
     return Response.json(workspace);
   }
+  if (path === "/api/kubejs/script") {
+    try {
+      return Response.json(createKubeJsScript(workspace, body), { status: 201 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return failure("A script with this name already exists.", 409);
+      throw error;
+    }
+  }
   if (path === "/api/file") {
     const { path: file, content, original, syncAndReload } = body;
     if (syncAndReload !== undefined && typeof syncAndReload !== "boolean") {
       return failure("Invalid sync and reload option.");
     }
-    const scope = fileReloadScope(workspace, file);
+    const script = body.rootKind === undefined ? undefined : kubeJsScriptFile(workspace, file, body.rootKind);
+    const fileWorkspace = script?.kind === "instance" ? { ...workspace, packPath: null } : workspace;
+    const scriptScope = script?.reloadScope;
+    const scope = script ? (scriptScope === "SERVER_DATA" || scriptScope === "CLIENT_ASSETS" ? scriptScope : undefined)
+      : fileReloadScope(workspace, file);
     const client = bridge;
     if (syncAndReload && (!client?.live || !scope)) {
       return failure("Sync and reload requires a live bridge and a file that supports live reload.", 409);
     }
-    writeWorkspaceFile(workspace, file, content, original, body.root);
+    writeWorkspaceFile(fileWorkspace, file, content, original, body.root);
     if (!syncAndReload || !client || !scope) {
       return Response.json({ saved: true });
     }
     try {
-      const syncedOverrides = separatePack(workspace);
+      const syncedOverrides = !script && separatePack(workspace);
       if (syncedOverrides) syncOverrides(workspace);
+      if (script?.kind === "pack" && workspace.instancePath) syncKubeJsScript(workspace.instancePath, script, file);
       const result = await reloadBridge(client, scope, syncedOverrides);
       const payload = JSON.parse(result.body || "{}");
       return Response.json({ saved: true, reloaded: payload.success === true,
@@ -624,13 +661,28 @@ const server = Bun.serve({
     try {
       if (url.pathname === "/api/git/status") return Response.json(await gitStatus(workspace));
       if (url.pathname === "/api/git/diff") return Response.json(await gitDiff(workspace, url.searchParams));
-      if (url.pathname === "/api/file") return Response.json(readWorkspaceFile(workspace, url.searchParams.get("path")));
+      if (url.pathname === "/api/kubejs") return Response.json(kubeJsSummary(workspace));
+      if (url.pathname === "/api/file") {
+        const path = url.searchParams.get("path");
+        const rootKind = url.searchParams.get("rootKind");
+        const script = rootKind === null ? undefined : kubeJsScriptFile(workspace, path, rootKind);
+        const fileWorkspace = script?.kind === "instance" ? { ...workspace, packPath: null } : workspace;
+        const file = readWorkspaceFile(fileWorkspace, path);
+        return Response.json(script ? { ...file, rootKind, reloadScope: script.reloadScope } : file);
+      }
       if (url.pathname === "/api/overlay") {
         const { summary } = await overlay();
         summary.reconciliationIssues.push(...reconciliationIssues);
         return Response.json(summary);
       }
       if (url.pathname === "/api/assets/status") return Response.json(assetSetupStatus(workspace));
+      if (url.pathname === "/api/block-model") {
+        const block = url.searchParams.get("block");
+        const state = Object.fromEntries((url.searchParams.get("state") ?? "").split(",")
+          .map((pair) => pair.split("=")).filter(([key, value, extra]) => key && value && extra === undefined));
+        const model = block && resolveBlockModel(workspace, block, state);
+        return model ? Response.json(model) : failure("Block model not found.", 404);
+      }
       if (url.pathname === "/api/texture") {
         const path = url.searchParams.get("path");
         return png(path ? resolveTexture(workspace, path) : undefined, "Texture not found.");
@@ -772,8 +824,34 @@ watcher.start(workspaceRoot(workspace));
 
 console.log(`Lodestone server listening at ${server.url}`);
 
-if (Bun.env.LODESTONE_INSTANCE_PATH) {
-  void connectBridge(Bun.env.LODESTONE_INSTANCE_PATH).catch(() => {
-    console.warn("Could not connect to the bridge from LODESTONE_INSTANCE_PATH.");
-  });
+function autoConnectPath() {
+  return workspace.autoConnectBridge === false ? null : workspace.instancePath;
 }
+
+async function pollBridge() {
+  if (connecting || pollingBridge) return;
+  const path = autoConnectPath();
+  const generation = workspaceGeneration;
+  const current = bridge;
+  pollingBridge = true;
+  try {
+    if (current?.live) {
+      if (!waitingForWorld || !await current.worldReady() || bridge !== current || !current.live) return;
+      await refreshLiveSnapshot(current);
+      if (bridge === current && current.live) waitingForWorld = false;
+    } else if (path && existsSync(resolve(path, BRIDGE_CONNECTION_FILE))) {
+      const client = await BridgeClient.fromPath(path);
+      if (await client.worldReady() && generation === workspaceGeneration && bridge === current &&
+          !bridge?.live && !connecting && autoConnectPath() === path) {
+        await connectBridge(path, client);
+      }
+    }
+  } catch {
+    // Bridge startup and shutdown can make the health endpoint temporarily unavailable.
+  } finally {
+    pollingBridge = false;
+  }
+}
+
+setInterval(() => void pollBridge(), 3000).unref();
+void pollBridge();

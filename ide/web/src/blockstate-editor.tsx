@@ -15,9 +15,20 @@ export function BlockstateEditor({ block, mode, visible }: { block: BlockEntry; 
     .map(([name, value]) => `${name}=${value}`).join(",");
   const formatted = properties ? `${block.id}[${properties}]` : block.id;
 
+  const details = [
+    ["Block Entity Type", block.blockEntityType],
+    ["Hardness", block.destroyTime === undefined ? undefined : block.destroyTime < 0 ? "Unbreakable" : block.destroyTime],
+    ["Explosion Resistance", block.explosionResistance],
+    ["Light Emission", block.lightEmission],
+    ["Requires Correct Tool", block.requiresCorrectTool === undefined ? undefined : block.requiresCorrectTool ? "Yes" : "No"],
+  ].filter(([, value]) => value !== undefined);
+
   return <div className={`editor-content mode-${mode.toLowerCase()}`}>
     {mode !== "JSON" && <div className="blockstate-editor">
-      <h2>{block.name}</h2>
+      <header className="blockstate-header">
+        <h2>{block.name}</h2>
+        {block.blockEntityType && <span className="block-entity-badge">Block Entity <code>{block.blockEntityType}</code></span>}
+      </header>
       <div className="blockstate-value">
         <code>{formatted}</code>
         <button onClick={async () => {
@@ -33,6 +44,13 @@ export function BlockstateEditor({ block, mode, visible }: { block: BlockEntry; 
       {visible && <Suspense fallback={<p role="status">Loading block preview…</p>}>
         <BlockViewer3D id={block.id} state={state} />
       </Suspense>}
+      {details.length > 0 && <section className="block-details">
+        <h3>Block Properties</h3>
+        <dl>{details.map(([label, value]) => <div key={label}>
+          <dt>{label}</dt>
+          <dd>{label === "Block Entity Type" ? <code>{value}</code> : value}</dd>
+        </div>)}</dl>
+      </section>}
       <div className="block-properties">
         {block.properties.map(({ name, values }) => <fieldset key={name}>
           <legend>{name}</legend>

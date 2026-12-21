@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import type { CliActionResult, WorkspaceConfig } from "@lodestone/protocol";
 import { detectPrismExecutable, findPrismInstance, prismFlatpakCommand, prismFlatpakId } from "./prism";
 
@@ -69,8 +71,22 @@ export function runPakku(workspace: WorkspaceConfig, body: Record<string, unknow
   return start([executable, command, ...args], workspace.packPath, output);
 }
 
+export function validatePrismWorld(value: unknown): string | undefined {
+  if (value === undefined) return;
+  const world = typeof value === "string" ? value.trim() : "";
+  if (!world || world === "." || world === ".." || world.startsWith("-") || /[\\/\x00-\x1f]/.test(world) ||
+      (typeof value === "string" && value.includes("\0"))) {
+    throw new Error("Enter a valid world folder name.");
+  }
+  return world;
+}
+
 export async function launchPrism(workspace: WorkspaceConfig, body: Record<string, unknown>, output: Output) {
-  const { instanceDir } = body;
+  const { instanceDir, background } = body;
+  const world = validatePrismWorld(body.world);
+  if (background !== undefined && typeof background !== "boolean") {
+    throw new Error("Use a boolean for the background launch option.");
+  }
   if (typeof instanceDir !== "string" || !instanceDir || instanceDir.startsWith("-") || /[\x00-\x1f]/.test(instanceDir)) {
     throw new Error("Select a valid Prism instance.");
   }
@@ -82,7 +98,15 @@ export async function launchPrism(workspace: WorkspaceConfig, body: Record<strin
   if (!executable) throw new Error("Install Prism Launcher or set its executable in Prism Manager.");
   const command = executable === prismFlatpakCommand ? ["flatpak", "run", prismFlatpakId] : [executable];
   const args = [...command, "--dir", root, "--launch", instance.id];
-  const running = start(args, root, output);
+  if (world) args.push("--world", world);
   const launched = { ok: true, command: args.join(" "), running: true } as const;
+  if (background) {
+    const child = spawn(args[0], args.slice(1), { cwd: root, detached: true, stdio: "ignore" });
+    await once(child, "spawn");
+    child.unref();
+    output(`Launching Prism instance "${instance.id}"${world ? ` into world "${world}"` : ""} in background...`, "stdout");
+    return launched;
+  }
+  const running = start(args, root, output);
   return Promise.race([running, Bun.sleep(500).then(() => launched)]);
 }

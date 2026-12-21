@@ -28,6 +28,7 @@ const paths = {
   close: "m5 5 8 8m0-8-8 8",
   chevron: "m7 4 5 5-5 5",
   folder: "M2 5h5l2 2h7v8H2z",
+  kubejs: "m5 4-4 5 4 5m8-10 4 5-4 5M10 3 8 15",
   terminal: "m3 5 4 4-4 4m6 0h6",
 };
 
@@ -60,10 +61,14 @@ export function Explorer({ snapshot, catalog, active, select, loading, error }: 
   snapshot?: Snapshot; catalog: VisualCatalog; active?: string; select: (kind: ExplorerKind, id: string, registry?: string) => void; loading: boolean; error: string;
 }) {
   const [filter, setFilter] = useState("");
+  const [blockEntitiesOnly, setBlockEntitiesOnly] = useState(false);
+  const hasBlockEntities = snapshot?.blocks?.some((block) => !!block.blockEntityType);
+  const filterBlockEntities = hasBlockEntities && blockEntitiesOnly;
   const query = filter.trim().toLowerCase();
   const groups = useMemo(() => ([...registryKinds, "blocks"] as const).map((kind) => {
     const folders = new Map<string, (RegistryEntry | BlockEntry)[]>();
     for (const entry of snapshot?.[kind] ?? []) {
+      if (kind === "blocks" && filterBlockEntities && !("blockEntityType" in entry && entry.blockEntityType)) continue;
       if (query && !entry.id.toLowerCase().includes(query) &&
         !("name" in entry && entry.name.toLowerCase().includes(query))) continue;
       const name = namespace(entry.id);
@@ -73,7 +78,7 @@ export function Explorer({ snapshot, catalog, active, select, loading, error }: 
     }
     return { kind, folders: [...folders].sort(([a], [b]) => a.localeCompare(b)),
       count: [...folders.values()].reduce((total, entries) => total + entries.length, 0) };
-  }), [snapshot, query]);
+  }), [snapshot, query, filterBlockEntities]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const isOpen = (key: string, initial: boolean) => expanded[key] ?? initial;
   const toggle = (key: string, initial: boolean) =>
@@ -88,12 +93,19 @@ export function Explorer({ snapshot, catalog, active, select, loading, error }: 
       {snapshot && groups.map(({ kind, folders, count }) => {
         const open = isOpen(kind, kind === "recipes" || !!query);
         return <section key={kind}>
-          <button className="tree-group" aria-expanded={open} onClick={() => toggle(kind, kind === "recipes" || !!query)}>
-            <Icon name="chevron" /><Icon name={kind} />{explorerLabels[kind]}<span className="tree-count">{count}</span>
-          </button>
+          <div className="tree-group-row">
+            <button className="tree-group" aria-expanded={open} onClick={() => toggle(kind, kind === "recipes" || !!query)}>
+              <Icon name="chevron" /><Icon name={kind} />{explorerLabels[kind]}<span className="tree-count">{count}</span>
+            </button>
+            {kind === "blocks" && hasBlockEntities &&
+              <button className="block-entity-filter" aria-pressed={blockEntitiesOnly} onClick={() => {
+                setBlockEntitiesOnly(!blockEntitiesOnly);
+                if (!blockEntitiesOnly) setExpanded((current) => ({ ...current, blocks: true }));
+              }}>Block Entities</button>}
+          </div>
           {open && folders.map(([name, entries]) => {
             const folder = `${kind}:${name}`;
-            const initial = !!query || name === "kubejs" || (kind === "blocks" && name === "minecraft");
+            const initial = !!query || name === "kubejs" || (kind === "blocks" && (name === "minecraft" || !!filterBlockEntities));
             const show = isOpen(folder, initial);
             return <div key={folder}>
               <button className="tree-folder" aria-expanded={show} onClick={() => toggle(folder, initial)}>

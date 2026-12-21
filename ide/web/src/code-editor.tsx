@@ -58,7 +58,7 @@ export default function CodeEditor({ name, content, onChange, onSave }: {
 
   useEffect(() => {
     if (!parent.current) return;
-    const language = /\.[cm]?js$/i.test(name) ? javascript() : /\.json$/i.test(name) ? json() : [];
+    const language = /\.[cm]?ts$/i.test(name) ? javascript({ typescript: true }) : /\.[cm]?js$/i.test(name) ? javascript() : /\.json$/i.test(name) ? json() : [];
     const view = new EditorView({
       parent: parent.current,
       state: EditorState.create({

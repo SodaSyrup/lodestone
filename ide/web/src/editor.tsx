@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import type { RegistryDetail, RegistryKind, ReloadScope, BlockEntry } from "@lodestone/protocol";
-import { RecipeCard, Slot, type SelectEntry, type VisualCatalog } from "./visuals";
+import { CopyKubeJs, RecipeCard, Slot, type SelectEntry, type VisualCatalog } from "./visuals";
 import { Icon, namespace, registryLabels } from "./workbench";
 
 const CodeEditor = lazy(() => import("./code-editor"));
@@ -56,6 +56,7 @@ export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, 
         <h1>{item?.name ?? output?.name ?? entry.id}</h1>
         <code>{entry.id}</code>
       </div>
+      {recipe && <CopyKubeJs key={recipe.id} id={recipe.id} />}
     </header>
     <section className="editor-card">
       <h2>Properties</h2>
@@ -83,7 +84,7 @@ export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, 
         <RecipeCard key={entryRecipe.id} recipe={entryRecipe} catalog={catalog} onSelect={select}
           onOpen={() => select("recipes", entryRecipe.id)} />)}</div>
     </section>}
-    {recipe && <RecipeCard recipe={recipe} catalog={catalog} onSelect={select} heading="Recipe layout" />}
+    {recipe && <RecipeCard recipe={recipe} catalog={catalog} onSelect={select} heading="Recipe layout" showCopy={false} />}
     {tag && <section className="editor-card">
       <h2>Members</h2>
       {tag.registry === "minecraft:item"

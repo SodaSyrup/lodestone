@@ -2,7 +2,7 @@ import { closeSync, openSync, readFileSync, readdirSync, readSync, statSync } fr
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
-import type { AssetSetupStatus, DetectedMinecraftJar, WorkspaceConfig } from "@lodestone/protocol";
+import type { AssetSetupStatus, BlockModelElement, BlockModelFace, DetectedMinecraftJar, ResolvedBlockModel, WorkspaceConfig } from "@lodestone/protocol";
 import { object, string } from "./local-json";
 
 type ZipEntry = { offset: number; packed: number; size: number; method: number };
@@ -196,6 +196,7 @@ function directorySource(root: string, stripAssets = false): AssetSource {
 function* assetSources({ packPath, instancePath, minecraftJarPath }: WorkspaceConfig) {
   for (const root of [packPath && join(packPath, "overrides"), instancePath]) {
     if (!root) continue;
+    yield directorySource(root);
     const packs = join(root, "resourcepacks");
     yield directorySource(packs);
     for (const entry of children(packs)) {
@@ -277,4 +278,129 @@ export function resolveIcon(workspace: WorkspaceConfig, id: string) {
       if (bytes) return bytes;
     }
   }
+}
+
+const modelFaces = ["down", "up", "north", "south", "west", "east"] as const;
+
+function matchesModelCondition(condition: unknown, state: Record<string, string>): boolean {
+  return Object.entries(object(condition)).every(([key, value]) => {
+    if (key === "OR" || key === "AND") {
+      if (!Array.isArray(value)) return false;
+      const matches = (entry: unknown) => matchesModelCondition(entry, state);
+      return key === "OR" ? value.some(matches) : value.every(matches);
+    }
+    if (!Object.hasOwn(state, key)) return false;
+    const values = String(value);
+    return values.startsWith("!")
+      ? !values.slice(1).split("|").includes(state[key])
+      : values.split("|").includes(state[key]);
+  });
+}
+
+function finite(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function coordinates(value: unknown): BlockModelElement["from"] | undefined {
+  if (Array.isArray(value) && value.length === 3 && value.every(finite)) {
+    return [value[0], value[1], value[2]];
+  }
+}
+
+function modelTexture(value: unknown, textures: Map<string, string>) {
+  let ref = string(value);
+  const seen = new Set<string>();
+  while (ref?.startsWith("#") && !seen.has(ref)) {
+    seen.add(ref);
+    ref = textures.get(ref.slice(1));
+  }
+  const asset = ref && assetId(ref);
+  return asset ? `${asset.namespace}:${asset.name}` : "minecraft:missingno";
+}
+
+function modelElement(value: unknown, textures: Map<string, string>): BlockModelElement | undefined {
+  const data = object(value);
+  const from = coordinates(data.from);
+  const to = coordinates(data.to);
+  if (!from || !to) return;
+  const element: BlockModelElement = { from, to, faces: {} };
+  const rotation = object(data.rotation);
+  const origin = coordinates(rotation.origin);
+  const { axis, angle } = rotation;
+  if (origin && (axis === "x" || axis === "y" || axis === "z") && finite(angle)) {
+    element.rotation = { origin, axis, angle, rescale: rotation.rescale === true };
+  }
+  if (data.shade === false) element.shade = false;
+  const faces = object(data.faces);
+  for (const direction of modelFaces) {
+    if (!Object.hasOwn(faces, direction)) continue;
+    const { texture, uv, rotation, tintindex } = object(faces[direction]);
+    const face: BlockModelFace = { texture: modelTexture(texture, textures) };
+    if (Array.isArray(uv) && uv.length === 4 && uv.every(finite)) face.uv = [uv[0], uv[1], uv[2], uv[3]];
+    if (rotation === 90 || rotation === 180 || rotation === 270) face.rotation = rotation;
+    if (finite(tintindex)) face.tintindex = tintindex;
+    element.faces[direction] = face;
+  }
+  if (Object.keys(element.faces).length) return element;
+}
+
+export function resolveBlockModel(workspace: WorkspaceConfig, blockId: string, state: Record<string, string>): ResolvedBlockModel | undefined {
+  const block = assetId(blockId);
+  if (!block) return;
+  const sources = [...assetSources(workspace)];
+  function lookup(path: string) {
+    for (const read of sources) {
+      const bytes = read(path);
+      if (bytes) return json(bytes);
+    }
+    return {};
+  }
+
+  const blockstate = lookup(`assets/${block.namespace}/blockstates/${block.name}.json`);
+  const variants = object(blockstate.variants);
+  let variant = variants[""];
+  let specificity = 0;
+  for (const [key, apply] of Object.entries(variants)) {
+    if (!key) continue;
+    const pairs = key.split(",").map((pair) => pair.split("="));
+    if (pairs.length > specificity && pairs.every(([name, value]) => Object.hasOwn(state, name) && state[name] === value)) {
+      variant = apply;
+      specificity = pairs.length;
+    }
+  }
+
+  const models = [variant];
+  if (Array.isArray(blockstate.multipart)) {
+    for (const entry of blockstate.multipart) {
+      const { when, apply } = object(entry);
+      if (when === undefined || matchesModelCondition(when, state)) models.push(apply);
+    }
+  }
+
+  const parts: ResolvedBlockModel["parts"] = [];
+  for (const choice of models) {
+    const { model, x, y, uvlock } = object(Array.isArray(choice) ? choice[0] : choice);
+    const textures = new Map<string, string>();
+    const seen = new Set<string>();
+    let elements: unknown[] | undefined;
+    let ref = string(model);
+    for (let depth = 0; ref && depth < 12; depth++) {
+      const asset = assetId(ref);
+      if (!asset) break;
+      const path = `assets/${asset.namespace}/models/${asset.name}.json`;
+      if (seen.has(path)) break;
+      seen.add(path);
+      const data = lookup(path);
+      for (const [key, value] of Object.entries(object(data.textures))) {
+        const texture = string(value);
+        if (texture && !textures.has(key)) textures.set(key, texture);
+      }
+      if (!elements && Array.isArray(data.elements)) elements = data.elements;
+      if (data.parent === "builtin/entity" || data.parent === "minecraft:builtin/entity") break;
+      ref = string(data.parent);
+    }
+    const resolved = (elements ?? []).flatMap((element) => modelElement(element, textures) ?? []);
+    if (resolved.length) parts.push({ x: finite(x) ? x : 0, y: finite(y) ? y : 0, uvlock: uvlock === true, elements: resolved });
+  }
+  if (parts.length) return { parts };
 }

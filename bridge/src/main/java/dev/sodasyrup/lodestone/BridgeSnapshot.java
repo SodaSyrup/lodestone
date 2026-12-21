@@ -26,6 +26,7 @@ import net.minecraft.world.level.storage.loot.LootTable;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -64,7 +65,8 @@ record BridgeSnapshot(BridgeSnapshot.Metadata metadata, List<BridgeSnapshot.Item
     }
 
     record Block(String id, String name, String modId, List<BlockProperty> properties,
-                 Map<String, String> defaultState) implements Entry {
+                 Map<String, String> defaultState, String blockEntityType, float destroyTime,
+                 float explosionResistance, int lightEmission, boolean requiresCorrectTool) implements Entry {
     }
 
     record BlockProperty(String name, List<String> values) {
@@ -118,6 +120,7 @@ record BridgeSnapshot(BridgeSnapshot.Metadata metadata, List<BridgeSnapshot.Item
     }
 
     private static List<Block> blocks(boolean localized) {
+        var blockEntityTypes = BlockEntityTypes.BY_BLOCK;
         return BuiltInRegistries.BLOCK.entrySet().stream().map(entry -> {
             var id = entry.getKey().location();
             var block = entry.getValue();
@@ -128,8 +131,30 @@ record BridgeSnapshot(BridgeSnapshot.Metadata metadata, List<BridgeSnapshot.Item
                 return blockProperty(property);
             }).sorted(Comparator.comparing(BlockProperty::name)).toList();
             String name = localized ? block.getName().getString() : block.getDescriptionId();
-            return new Block(id.toString(), name, id.getNamespace(), properties, defaults);
+            return new Block(id.toString(), name, id.getNamespace(), properties, defaults, blockEntityTypes.get(block),
+                    block.defaultDestroyTime(), block.getExplosionResistance(), state.getLightEmission(),
+                    state.requiresCorrectToolForDrops());
         }).sorted(Comparator.comparing(Block::id)).toList();
+    }
+
+    private static class BlockEntityTypes {
+        private static final Map<net.minecraft.world.level.block.Block, String> BY_BLOCK = index();
+
+        private static Map<net.minecraft.world.level.block.Block, String> index() {
+            var types = BuiltInRegistries.BLOCK_ENTITY_TYPE.entrySet().stream()
+                    .sorted(Comparator.comparing(entry -> entry.getKey().location())).toList();
+            var byBlock = new HashMap<net.minecraft.world.level.block.Block, String>();
+            for (var block : BuiltInRegistries.BLOCK) {
+                var state = block.defaultBlockState();
+                for (var entry : types) {
+                    if (entry.getValue().isValid(state)) {
+                        byBlock.put(block, entry.getKey().location().toString());
+                        break;
+                    }
+                }
+            }
+            return Map.copyOf(byBlock);
+        }
     }
 
     private static <T extends Comparable<T>> String propertyValue(Property<T> property,

@@ -9,8 +9,8 @@ import { WorkspaceModal } from "./workspace";
 const prismTabs = [["instances", "Instances"], ["create", "Create Test Instance"]] as const;
 const instancesUrl = "/api/prism/instances";
 
-export async function launchPrismInstance(dir: string) {
-  const result = await postJson<CliActionResult | { ok: true; running: true }>("/api/cli/prism/launch", { instanceDir: dir });
+export async function launchPrismInstance(dir: string, world?: string, background?: boolean) {
+  const result = await postJson<CliActionResult | { ok: true; running: true }>("/api/cli/prism/launch", { instanceDir: dir, world, background });
   if (!result.ok) throw new Error(result.stderr.trim() || `Prism exited with code ${result.exitCode}.`);
 }
 
@@ -18,7 +18,7 @@ export function installPrismBridge(dir: string) {
   return postJson<{ installed: true; jarPath: string }>(instancesUrl + "/install-bridge", { dir });
 }
 
-function isLinked(instance: PrismInstance, root: string | null, linkedPath?: string | null) {
+export function isLinked(instance: PrismInstance, root: string | null, linkedPath?: string | null) {
   const folder = `${root}/instances/${instance.id}`;
   return linkedPath === instance.instancePath || (root !== null &&
     [folder, folder + "/minecraft", folder + "/.minecraft"].some((path) => path === linkedPath));
@@ -187,6 +187,8 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
   }
 
   const groups = list?.groups ?? [];
+  const linkedInstance = groups.flatMap(({ instances }) => instances)
+    .find((item) => isLinked(item, list?.root ?? null, linkedPath ?? settings?.instancePath));
   const currentGroup = groups.find(({ instances }) => instances.some(({ id }) => id === editor));
   const instance = currentGroup?.instances.find(({ id }) => id === editor);
   const query = search.trim().toLowerCase();
@@ -197,7 +199,7 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
       .filter(({ instances }) => instances.length)
     : [];
 
-  function changeSetting(key: "prismExecutable" | "prismRoot" | "prismTestGroup", value: string) {
+  function changeSetting(key: "prismExecutable" | "prismRoot" | "prismTestGroup" | "prismDefaultWorld", value: string) {
     setSettings((current) => current && { ...current, [key]: value });
   }
 
@@ -210,6 +212,8 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
           prismRoot: settings.prismRoot || null,
           prismExecutable: settings.prismExecutable || null,
           prismTestGroup: settings.prismTestGroup || null,
+          prismDefaultWorld: settings.prismDefaultWorld?.trim() || null,
+          autoConnectBridge: settings.autoConnectBridge !== false,
         });
         setSettings(saved);
         setTestGroup(saved.prismTestGroup ?? null);
@@ -252,6 +256,17 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
         <label htmlFor="prism-test-group">Test Instance Group</label>
         <input id="prism-test-group" list="prism-groups" value={settings?.prismTestGroup ?? ""} maxLength={80}
           placeholder="Lodestone Test" onChange={(event) => changeSetting("prismTestGroup", event.target.value)} />
+        <label htmlFor="prism-auto-connect">Auto-connect Bridge when Minecraft starts</label>
+        <div>
+          <input type="checkbox" id="prism-auto-connect" checked={settings?.autoConnectBridge !== false}
+            onChange={(event) => {
+              const autoConnectBridge = event.target.checked;
+              setSettings((current) => current && { ...current, autoConnectBridge });
+            }} />
+        </div>
+        <label htmlFor="prism-default-world">Default Test World</label>
+        <input id="prism-default-world" list="prism-default-worlds" value={settings?.prismDefaultWorld ?? ""}
+          placeholder="World folder name" onChange={(event) => changeSetting("prismDefaultWorld", event.target.value)} />
         <div className="prism-actions">
           <button>Save Prism Settings</button>
           <button type="button" onClick={() => void run(refresh)}>Refresh</button>
@@ -259,6 +274,9 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
       </fieldset>
       <small>If Prism Launcher is already open, restart it to see new or moved groups.</small>
     </form>
+    <datalist id="prism-default-worlds">
+      {linkedInstance?.worlds.map((world) => <option key={world} value={world} />)}
+    </datalist>
     <datalist id="prism-groups">
       {groups.map(({ name }) => name && <option key={name} value={name} />)}
     </datalist>
@@ -326,6 +344,20 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
                   <button disabled={busy} aria-expanded={instance?.id === item.id}
                     onClick={() => setEditor(item.id)}>Configure</button>
                 </div>
+                {item.worlds.length > 0 && <form className="prism-actions" onSubmit={(event) => {
+                  event.preventDefault();
+                  const world = String(new FormData(event.currentTarget).get("world"));
+                  void run(async () => {
+                    onCommand();
+                    await launchPrismInstance(item.id, world, true);
+                    setMessage(`Requested background launch of "${world}".`);
+                  });
+                }}>
+                  <select name="world" aria-label={`World for ${item.name}`} disabled={busy}>
+                    {item.worlds.map((world) => <option key={world} value={world}>{world}</option>)}
+                  </select>
+                  <button disabled={busy}>Boot World</button>
+                </form>}
               </article>;
             })}
           </section>)}

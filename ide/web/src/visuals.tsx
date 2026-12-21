@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type CSSProperties } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ItemEntry, RecipeEntry, RecipeIngredient, RegistryKind, Snapshot } from "@lodestone/protocol";
 
 export const AssetRevision = createContext("0");
@@ -97,13 +97,34 @@ function ItemIcon({ id, revision, fallback }: { id: string; revision: string; fa
     src={`/api/icon?${new URLSearchParams({ item: id, v: revision })}`} onError={() => setFailed(true)} />;
 }
 
-export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact }: {
+export function CopyKubeJs({ id }: { id: string }) {
+  const [message, setMessage] = useState("");
+  const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(reset.current), []);
+  return <div className="recipe-copy">
+    <button type="button" onClick={async () => {
+      try {
+        await navigator.clipboard.writeText(`event.remove({ id: ${JSON.stringify(id)} })`);
+        setMessage("Copied KubeJS");
+        clearTimeout(reset.current);
+        reset.current = setTimeout(() => setMessage(""), 2000);
+      } catch {
+        clearTimeout(reset.current);
+        setMessage("Could not copy KubeJS.");
+      }
+    }}>Copy KubeJS</button>
+    <span role="status">{message}</span>
+  </div>;
+}
+
+export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact, showCopy = true }: {
   recipe: RecipeEntry;
   catalog: VisualCatalog;
   onSelect: SelectEntry;
   onOpen?: () => void;
   heading?: string;
   compact?: boolean;
+  showCopy?: boolean;
 }) {
   const revision = useContext(AssetRevision);
   const type = recipe.type.split(":").at(-1) ?? recipe.type;
@@ -137,6 +158,7 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
           {cookingSeconds.toFixed(1)}s · {cookingTime}t{experience > 0 && ` · ${experience} XP`}
         </small>}
       </div>
+      {showCopy && <CopyKubeJs id={recipe.id} />}
     </div>
     {container ? <>
       <div className={`recipe-container ${crafting ? "crafting-container" : furnace ? "furnace-container" : "smithing-container"}`}

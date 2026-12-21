@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { RunConfig, RunConfigState } from "@lodestone/protocol";
-import { validatePakku } from "./cli";
+import { validatePakku, validatePrismWorld } from "./cli";
 import { dataDir, object, readJson, string, workspaceDataPath, writeJson } from "./local-json";
 
 function pathFor(root: string | null) {
@@ -40,7 +40,8 @@ function validateConfig(value: unknown): RunConfig {
   const base = { id, name };
   switch (kind) {
     case "prism_launch": {
-      const { instanceDir, syncBeforeLaunch } = raw;
+      const { instanceDir, syncBeforeLaunch, background } = raw;
+      const world = validatePrismWorld(raw.world);
       if (instanceDir !== undefined && (typeof instanceDir !== "string" || !instanceDir.trim() ||
           instanceDir.length > 255 || instanceDir.startsWith("-") || /[\\/\x00-\x1f]/.test(instanceDir))) {
         throw new Error("Enter a valid Prism instance folder name.");
@@ -48,7 +49,10 @@ function validateConfig(value: unknown): RunConfig {
       if (syncBeforeLaunch !== undefined && typeof syncBeforeLaunch !== "boolean") {
         throw new Error("Use a boolean for the sync before launch option.");
       }
-      return { ...base, kind, instanceDir, syncBeforeLaunch };
+      if (background !== undefined && typeof background !== "boolean") {
+        throw new Error("Use a boolean for the background launch option.");
+      }
+      return { ...base, kind, instanceDir, syncBeforeLaunch, world, background };
     }
     case "sync_and_reload": {
       const { reloadScope } = raw;

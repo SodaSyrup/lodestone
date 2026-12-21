@@ -40,6 +40,13 @@ export class BridgeClient {
     });
   }
 
+  async worldReady() {
+    const response = await this.request("/api/health", undefined, 2000);
+    if (!response.ok) throw new Error(`Bridge health request failed (${response.status}).`);
+    const health = await response.json() as { worldLoaded?: boolean; ok?: boolean };
+    return health.worldLoaded ?? (health.ok === true);
+  }
+
   async snapshot(): Promise<Snapshot> {
     const response = await this.request("/api/snapshot");
     if (!response.ok) throw new Error(`Bridge snapshot request failed (${response.status}).`);

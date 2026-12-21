@@ -1,10 +1,14 @@
 import { lazy, Suspense, useRef, useState } from "react";
 
-const CodeEditor = lazy(() => import("./code-editor"));
+import type { KubeJsScriptEntry, ReloadScope } from "@lodestone/protocol";
 import { postJson } from "./api";
+import { Scope } from "./editor";
 
-export function WorkspaceFile({ path, content, root, canReload, onDirty }: {
-  path: string; content: string; root: string; canReload: boolean; onDirty: (dirty: boolean) => void;
+const CodeEditor = lazy(() => import("./code-editor"));
+
+export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canReload, onDirty, onReload }: {
+  path: string; content: string; root: string; rootKind?: KubeJsScriptEntry["root"]; reloadScope?: ReloadScope;
+  canReload: boolean; onDirty: (dirty: boolean) => void; onReload: () => void;
 }) {
   const [original, setOriginal] = useState(content);
   const [draft, setDraft] = useState(content);
@@ -20,9 +24,10 @@ export function WorkspaceFile({ path, content, root, canReload, onDirty }: {
     setMessage("");
     try {
       const result = await postJson<{ reloadError?: string; reloaded?: boolean }>("/api/file", {
-        path, root, content: next, original, syncAndReload,
+        path, root, rootKind, content: next, original, syncAndReload,
       });
       setOriginal(next);
+      if (syncAndReload) onReload();
       onDirty(draftRef.current !== next);
       setMessage(result.reloadError ? `Saved. ${result.reloadError}` : result.reloaded ? "Saved and reloaded." : "Saved.");
     } catch (error) {
@@ -36,6 +41,7 @@ export function WorkspaceFile({ path, content, root, canReload, onDirty }: {
   return <section className="editor-document workspace-file" aria-label="Workspace file editor">
     <div className="breadcrumb-bar">
       <code className="crumbs" title={path}>{path}</code>
+      {rootKind && reloadScope && <Scope scope={reloadScope} />}
       <span role="status">{message}</span>
       <button className="primary-button" disabled={busy || draft === original} onClick={() => void save(draft, false)}>Save</button>
       {canReload && <button disabled={busy} onClick={() => void save(draft, true)}>Save and Reload</button>}

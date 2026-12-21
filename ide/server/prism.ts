@@ -47,6 +47,17 @@ export async function listPrismInstances(custom: string | null): Promise<PrismLi
   return { root, groups, detectedRoot, detectedExecutable: await detectPrismExecutable() };
 }
 
+function listWorlds(instancePath: string) {
+  try {
+    return readdirSync(join(instancePath, "saves"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory()).map(({ name }) => name).sort((a, b) => a.localeCompare(b));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return [];
+    throw error;
+  }
+}
+
 function readInstances(root: string | null): PrismGroupSummary[] {
   const groups = new Map<string | null, PrismGroupSummary>();
   if (!root || !existsSync(join(root, "instances"))) return [];
@@ -80,6 +91,7 @@ function readInstances(root: string | null): PrismGroupSummary[] {
     const summary = groups.get(group) ?? { name: group, instances: [] };
     const instance: PrismInstance = {
       id: entry.name, name, instancePath: bridgePath ?? instancePath, hasBridge: !!bridgePath,
+      worlds: listWorlds(instancePath),
       bridgeInstalled: ["minecraft", ".minecraft"].some((folder) => files(join(path, folder, "mods"))
         .some((name) => /^lodestone_bridge.*\.jar$/.test(name))),
       minMemoryMb: memoryValue(settings.get("MinMemAlloc")),
@@ -157,7 +169,7 @@ export async function createPrismInstance(custom: string | null, body: Record<st
     throw error;
   }
   return { id, name: name.trim(), minecraftVersion, loader, loaderVersion: version,
-    hasBridge: false, bridgeInstalled: !!jar, minMemoryMb, maxMemoryMb, instancePath: minecraftPath(path) } satisfies PrismInstance;
+    worlds: [], hasBridge: false, bridgeInstalled: !!jar, minMemoryMb, maxMemoryMb, instancePath: minecraftPath(path) } satisfies PrismInstance;
 }
 
 export class PrismNotFound extends Error {}
