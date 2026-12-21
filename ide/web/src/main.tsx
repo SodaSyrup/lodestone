@@ -1,3 +1,5 @@
+import { HandbookSidebar, HandbookBookEditor, useHandbook } from "./handbook-editor";
+import type { HandbookEntry } from "@lodestone/protocol";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -91,13 +93,14 @@ function usePanelSize(panel: PanelSize) {
 }
 const sidebarLabels = {
   explorer: "Explorer", search: "Search", compare: "Compare Versions", git: "Source Control",
-  mods: "Mods", progression: "Progression", world: "World & Data", kubejs: "KubeJS", configs: "Configs", obliterator: "Item Obliterator",
+  mods: "Mods", handbook: "Handbook", progression: "Progression", world: "World & Data", kubejs: "KubeJS", configs: "Configs", obliterator: "Item Obliterator",
 } as const;
 type SidebarView = keyof typeof sidebarLabels;
 type DocumentTab = { key: string; label: string } & (
   | { kind: "compare"; comparison: Comparison }
   | { kind: "git"; selection: GitSelection }
   | { kind: "mods"; id: string }
+  | { kind: "handbook"; entryId?: string }
   | { kind: "progression" }
   | { kind: "configs"; modId: string }
   | { kind: "world"; selection: WorldSelection }
@@ -205,6 +208,7 @@ function App() {
   const hasTabs = !!(workspace.tabs.length || openFiles.length || documents.length);
   const { packPath, instancePath } = workspaceConfig ?? {};
   const fileWorkspace = JSON.stringify([packPath, instancePath]);
+  const handbook = useHandbook(fileWorkspace, revision);
   useEffect(() => {
     fileRequest.current++;
     pendingFiles.current.clear();
@@ -518,6 +522,11 @@ function App() {
     openDocument({ key: crypto.randomUUID(), kind: "recipe-wizard", label, initial, outputItem });
   }
 
+  function openHandbook(entry?: HandbookEntry, create = false) {
+    if ((create || entry || !handbook.draft) && !handbook.select(entry ?? handbook.entries[0], create)) return;
+    openDocument({ key: "handbook", kind: "handbook", label: "Handbook", entryId: entry?.id });
+  }
+
   function openProgression() {
     openDocument({ key: "progression", kind: "progression", label: "Progression" });
   }
@@ -564,6 +573,7 @@ function App() {
       }
       return;
     }
+    if (key === "handbook" && !handbook.select()) return;
     if (documents.some((tab) => tab.key === key)) {
       setDocuments((tabs) => tabs.filter((tab) => tab.key !== key));
       if (documentKey === key) setDocumentKey(documents.find((tab) => tab.key !== key)?.key);
@@ -579,6 +589,7 @@ function App() {
 
   function closeAllTabs() {
     if (currentFiles.current.some((tab) => tab.dirty) && !window.confirm("Discard changes to all open files?")) return;
+    if (!handbook.select()) return;
     fileRequest.current++;
     pendingFiles.current.clear();
     updateOpenFiles(() => []);
@@ -806,6 +817,7 @@ function App() {
       { label: "Prism Launcher...", run: openPrism },
       { label: "Pakku...", run: openPakku },
       { label: "Git Source Control", run: () => showSidebar("git") },
+      { label: "Handbook", run: () => { showSidebar("handbook"); openHandbook(); } },
       { label: "Item Obliterator", run: () => showSidebar("obliterator") },
       null,
       { label: "Rescan Pack & JARs", disabled: busy || !(packPath || instancePath), run: () => runWorkspaceAction("rescan") },
@@ -869,6 +881,7 @@ function App() {
           title={sidebarLabels[view]} aria-pressed={sidebarOpen && sidebarView === view}
           onClick={() => {
             showSidebar(view, true);
+            if (view === "handbook" && editor?.kind !== "handbook" && window.innerWidth > 620) openHandbook();
             if (view === "progression" && editor?.kind !== "progression" && window.innerWidth > 620) openProgression();
           }}><Icon name={view} />
           {view === "git" && gitCount > 0 && <span className="activity-count">{gitCount}</span>}
@@ -908,6 +921,7 @@ function App() {
         {visitedViews.includes("mods") && <div className="sidebar-view" hidden={sidebarView !== "mods"}>
           <ModsSidebar key={packPath} {...mods} pakku={pakku} activeId={editor?.kind === "mods" && !activeFile ? editor.id : undefined} open={openMod} />
         </div>}
+        {sidebarView === "handbook" && <HandbookSidebar book={handbook} open={openHandbook} />}
         {visitedViews.includes("progression") && <div className="sidebar-view" hidden={sidebarView !== "progression"}>
           <ProgressionSidebar state={progression} catalog={catalog} open={openProgression} />
         </div>}
@@ -1003,6 +1017,7 @@ function App() {
           packs={packContent?.packs} packError={packContentError} error={snapshotError || statusError} catalog={catalog} select={select} />}
         {editor?.kind === "configs" && <ConfigSpecView key={editor.key} modId={editor.modId} name={editor.label}
           specs={snapshot?.configSpecs ?? []} files={configFiles} openFile={openConfigFile} />}
+        {editor?.kind === "handbook" && <HandbookBookEditor book={handbook} open={openHandbook} snapshot={snapshot} catalog={catalog} />}
         {editor?.kind === "progression" && <Progression canEdit={!!(packPath || instancePath)} hideObliterated={hideObliterated} toggleObliterated={toggleObliterated} obliterator={obliterator} state={progression} catalog={catalog} select={select} />}
         {editor?.kind === "compare" && <div className="compare-document">
           <Compare key={editor.key} {...editor.comparison} revision={revision}

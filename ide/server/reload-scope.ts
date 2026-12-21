@@ -8,6 +8,8 @@ export function classifyReloadScope(path: string): ReloadScope | undefined {
   if (segments.length === 1 && (root === "pakku.json" || root === "pakku-lock.json")) return "GAME_RESTART";
   if (!root || segments.includes("..") || segments.length < 2) return;
 
+  if (root === "config" && folder === "openloader" && segments[2] === "packs" &&
+      segments[4] === "data" && segments[6] === "traveller_entries" && path.endsWith(".json")) return "SERVER_DATA";
   if (root === "config" || root === "mods") return "GAME_RESTART";
   if (root === "resourcepacks") return "CLIENT_ASSETS";
   if (root === "kubejs") {

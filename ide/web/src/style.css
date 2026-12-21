@@ -1339,3 +1339,101 @@ dialog form, dialog label { display: grid; gap: 8px; }
   .config-field { grid-template-columns: minmax(0, 1fr); }
   .config-switch { justify-self: start; }
 }
+
+.handbook-sidebar, .handbook-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  padding: 10px;
+  overflow: auto;
+}
+.handbook-sidebar fieldset, .handbook-editor fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); }
+.handbook-sidebar label { display: flex; align-items: center; gap: 5px; padding-block: 4px; }
+.handbook-sidebar input[type=checkbox] { accent-color: var(--accent); }
+.handbook-tree { flex: 1; min-height: 70px; overflow: auto; overflow-wrap: anywhere; }
+.handbook-tree summary { cursor: pointer; padding: 4px 0; }
+.handbook-tree details details { padding-left: 12px; color: var(--muted); }
+.handbook-tree button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding-left: 16px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.handbook-tree button[aria-pressed=true], .handbook-actions button[aria-pressed=true] {
+  background: var(--active);
+  color: var(--accent);
+}
+.handbook-editor fieldset { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); border: 0; padding: 4px; }
+.handbook-editor fieldset > button { justify-self: start; }
+.handbook-actions, .handbook-requirement { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+.handbook-pill { border-radius: 20px; padding-inline: 12px; }
+.handbook-json { min-height: 360px; font: 13px/1.5 var(--mono); background: var(--canvas); }
+.handbook-properties { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
+.handbook-properties label { display: grid; gap: 4px; color: var(--muted); }
+.handbook-requirement input { flex: 1 1 120px; }
+.handbook-requirement input[list] { flex: 2 1 190px; }
+.handbook-requirement input[type=number] { flex: 0 1 62px; }
+.handbook-editor [role=alert], .handbook-sidebar [role=alert] { color: var(--removed); overflow-wrap: anywhere; }
+.handbook-book {
+  position: relative;
+  width: min(670px, 100%);
+  aspect-ratio: 335 / 220;
+  margin: 4px auto;
+  container-type: inline-size;
+  background: url("/api/texture?path=travellers_handbook:gui/journal_background") center / 100% 100% no-repeat,
+    linear-gradient(90deg, #d6af75, #fae9c2 6%, #f6dfb4 46%, #c29860 50%, #f6dfb4 54%, #fae9c2 94%, #d6af75);
+  image-rendering: pixelated;
+  color: #3b2a1a;
+  border-radius: 2%;
+  box-shadow: 0 5px 14px #0005;
+}
+.handbook-book::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("/api/texture?path=travellers_handbook:gui/journal_overlay") center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+.handbook-book section {
+  position: absolute;
+  inset: 9% 54% 9% 6%;
+  display: flex;
+  flex-direction: column;
+  gap: .6cqw;
+  font: 2.45cqw/1.3 Georgia, serif;
+  overflow-wrap: anywhere;
+}
+.handbook-book section + section { inset-inline: 54% 6%; animation: handbook-turn .16s ease-out; }
+@keyframes handbook-turn { from { opacity: .5; transform: translateX(1%); } }
+.handbook-book :is(input, textarea, button:not(.slot)) {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: .3cqw;
+  text-align: left;
+  outline-color: #865832;
+}
+.handbook-book :is(input, textarea)::placeholder { color: #806448; }
+.handbook-book button:not(.slot):hover:not(:disabled), .handbook-book button[aria-current=true] {
+  background: #9562291a;
+  text-decoration: underline;
+  text-underline-offset: .4cqw;
+}
+.handbook-book h3, .handbook-book input.handbook-title { font: bold 3.4cqw/1.2 Georgia, serif; }
+.handbook-book section > button { align-self: flex-start; font-weight: bold; }
+.handbook-book section + section > button { align-self: flex-end; }
+.handbook-index, .handbook-book textarea { flex: 1; min-height: 0; overflow: auto; resize: none; }
+.handbook-index strong { display: block; border-bottom: 1px solid #86583266; margin-block: .7cqw; font-size: 2.1cqw; }
+.handbook-index button { display: block; width: 100%; }
+.handbook-goals { max-height: 32%; overflow: auto; font-size: 1.95cqw; --slot: 3.8cqw; }
+.handbook-goals > div { display: flex; align-items: center; gap: .6cqw; border-top: 1px solid #86583255; padding-block: .45cqw; }
+.handbook-goals b { white-space: nowrap; font-size: 1.6cqw; }
+.handbook-goals em { background: #82552421; padding-inline: .5cqw; }

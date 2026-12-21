@@ -1,3 +1,4 @@
+import { handbookSummary, saveHandbookEntry, deleteHandbookEntry, saveHandbookConfig } from "./handbook";
 import { scanPackContent } from "./pack-content";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -481,6 +482,24 @@ async function post(request: Request, path: string) {
   }
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return failure("Expected a JSON object.");
+  if (path === "/api/handbook/config") {
+    const result = saveHandbookConfig(workspace, body, activeSnapshot().mods);
+    requireRestart();
+    return Response.json(result);
+  }
+  if (path === "/api/handbook/entry" || path === "/api/handbook/entry/delete") {
+    const result = path.endsWith("/delete") ? deleteHandbookEntry(workspace, body) : saveHandbookEntry(workspace, body);
+    let reloadError: string | undefined;
+    if (bridge?.live) {
+      try {
+        const response = await reloadBridge(bridge, "SERVER_DATA", true);
+        if (response.status >= 300 || !JSON.parse(response.body || "{}").success) reloadError = "Server data reload failed.";
+      } catch (error) {
+        reloadError = (error as Error).message;
+      }
+    }
+    return Response.json({ ...result, reloadError });
+  }
   if (path === "/api/obliterator" || path === "/api/obliterator/toggle") {
     const write = path.endsWith("/toggle") ? toggleObliteratorEntry : saveObliteratorConfig;
     const result = write(workspace, body, activeSnapshot().mods);
@@ -838,7 +857,7 @@ const server = Bun.serve({
             return failure("Send a JSON request.", 415);
           }
         }
-        if (url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/run-configs/execute" || url.pathname === "/api/versions/release" || url.pathname === "/api/reload" || url.pathname.startsWith("/api/bridge/") || url.pathname === "/api/kubejs/insert" || url.pathname === "/api/kubejs/recipe" || url.pathname === "/api/file" || url.pathname === "/api/workspace/browse") {
+        if (url.pathname.startsWith("/api/handbook/") || url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/run-configs/execute" || url.pathname === "/api/versions/release" || url.pathname === "/api/reload" || url.pathname.startsWith("/api/bridge/") || url.pathname === "/api/kubejs/insert" || url.pathname === "/api/kubejs/recipe" || url.pathname === "/api/file" || url.pathname === "/api/workspace/browse") {
           server.timeout(request, 0);
         }
         if (["/api/platforms/check-updates", "/api/prism/instances", "/api/prism/instances/sync-pack"].includes(url.pathname)) {
@@ -869,6 +888,7 @@ const server = Bun.serve({
       if (url.pathname === "/api/kubejs/references") {
         return Response.json({ references: findKubeJsReferences(workspace, url.searchParams.get("id") ?? "") });
       }
+      if (url.pathname === "/api/handbook") return Response.json(handbookSummary(workspace, activeSnapshot().mods));
       if (url.pathname === "/api/obliterator") return Response.json(obliteratorSummary(workspace, activeSnapshot().mods));
       if (url.pathname === "/api/kubejs") return Response.json(kubeJsSummary(workspace));
       if (url.pathname === "/api/configs/files") return Response.json({ files: workspaceConfigFiles(workspace) });

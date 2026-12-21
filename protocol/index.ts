@@ -843,3 +843,50 @@ export interface PackContentSummary {
   packs: PackContentEntry[];
   stackGroups: EmiStackGroup[];
 }
+
+export type HandbookRequirementType = "advancement" | "item" | "structure" | "entry" | "mine" | "craft";
+export type HandbookRequirementMode = "lock" | "goal";
+
+export interface HandbookRequirement {
+  type: HandbookRequirementType;
+  id: string;
+  amount?: number;
+  mode?: HandbookRequirementMode;
+  displayName?: string;
+}
+
+export interface HandbookEntryData {
+  category: string;
+  subcategory?: string;
+  title: string;
+  description: string;
+  incompleteDescription?: string;
+  advancement?: string;
+  entry?: { id: string };
+  requirements?: HandbookRequirement[];
+}
+
+export interface HandbookEntry {
+  id: string;
+  namespace: string;
+  entryPath: string;
+  relativePath: string;
+  rootKind: "pack" | "instance";
+  packName: string;
+  data: HandbookEntryData;
+}
+
+export interface HandbookConfig {
+  loadDefaultEntries: boolean;
+  hideLockedCategories: boolean;
+}
+
+export interface HandbookSummary {
+  detected: boolean;
+  modInstalled: boolean;
+  configPath: string | null;
+  config: HandbookConfig;
+  entries: HandbookEntry[];
+  advancements: string[];
+  defaultTarget?: Pick<HandbookEntry, "packName" | "namespace" | "rootKind"> & { baseRelativeDir: string };
+}

@@ -34,7 +34,7 @@ export function* workspaceFiles(root: string, folder: string): Generator<string>
   }
 }
 
-function filePath(workspace: WorkspaceConfig, path: unknown) {
+export function filePath(workspace: WorkspaceConfig, path: unknown) {
   if (typeof path !== "string" || !path || isAbsolute(path) || /[\\:\x00-\x1f]/.test(path) ||
       path.split("/").some((part) => !part || part === "." || part === "..") || isIgnored(path)) {
     throw new Error("Enter a relative path inside the workspace.");
