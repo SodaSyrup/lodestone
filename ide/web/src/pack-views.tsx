@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import type { ModAuditEntry, PackNoteEntry, ProgressionGraph } from "@lodestone/protocol";
+import type { ModAuditEntry, ModUpdateEntry, PackNoteEntry, PlatformUpdatesResponse, ProgressionGraph } from "@lodestone/protocol";
 import { getJson } from "./compare";
+import { PlatformLink } from "./pakku-panel";
 import { postJson } from "./api";
 import { Slot, type SelectEntry, type VisualCatalog } from "./visuals";
 
@@ -26,7 +27,18 @@ function hue(value: string) {
   return known[value.toLowerCase()] ?? [...value].reduce((hash, char) => (31 * hash + char.charCodeAt(0)) % 360, 0);
 }
 
-export function ModCard({ entry, onSave }: { entry: ModAuditEntry; onSave: () => void }) {
+function AuditUpdateBadge({ update, updateStrategy }: { update?: ModUpdateEntry; updateStrategy?: string }) {
+  if (!update) return null;
+  if (updateStrategy === "NONE" || update.status === "pinned") {
+    return <span className="change-badge platform-pinned">Pinned</span>;
+  }
+  if (update.status === "update_available") return <span className="change-badge platform-update-badge">Update available</span>;
+  return null;
+}
+
+export function ModCard({ entry, onSave, update }: {
+  entry: ModAuditEntry; onSave: () => void; update?: ModUpdateEntry;
+}) {
   const { mod, side, source, note, customTags, requiredBy, isLibrary, isOrphanLibrary } = entry;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -41,6 +53,8 @@ export function ModCard({ entry, onSave }: { entry: ModAuditEntry; onSave: () =>
       {side && <span>{side}</span>}
       {mod.version && <span>{mod.version}</span>}
       {source && <span>{source}</span>}
+      <AuditUpdateBadge update={update} updateStrategy={entry.updateStrategy} />
+      {update?.projectUrl && <PlatformLink platform={update.platform} url={update.projectUrl} />}
       {isLibrary && !customTags.some((tag) => tag.toLowerCase() === "library") && <span>Library</span>}
       {isOrphanLibrary && <span className="pack-warning">Orphan library</span>}
       {customTags.map((tag) => <span className="custom-tag" key={tag}
@@ -77,8 +91,8 @@ export function useModAudit(revision: number, workspaceRevision: number, enabled
   return { entries, error, onSave: () => setUpdates((value) => value + 1) };
 }
 
-export function ModsSidebar({ entries, error, open }: {
-  entries?: ModAuditEntry[]; error?: string; open: (id: string, name: string) => void;
+export function ModsSidebar({ entries, error, open, updates }: {
+  entries?: ModAuditEntry[]; error?: string; updates: PlatformUpdatesResponse | null; open: (id: string, name: string) => void;
 }) {
   const [filter, setFilter] = useState("");
   const query = filter.trim().toLowerCase();
@@ -97,14 +111,20 @@ export function ModsSidebar({ entries, error, open }: {
         <strong>Orphan Libraries ({orphanCount})</strong>
         <p>These libraries have no required dependents or registry references in this snapshot.</p>
       </div>}
-      {matches?.map(({ mod, side, isOrphanLibrary, isLibrary }) => <button className="sidebar-row stacked" key={mod.id}
-        title={mod.id} onClick={() => open(mod.id, mod.name)}>
-        <span>{mod.name}</span>
-        <span className="pack-chips">
-          <span>{side ?? "Unknown side"}</span><span>{mod.version ?? "Unknown version"}</span>
-          {isLibrary && <span>Library</span>}{isOrphanLibrary && <span className="pack-warning">Orphan</span>}
-        </span>
-      </button>)}
+      {matches?.map(({ mod, side, isOrphanLibrary, isLibrary, pakkuProjectId, updateStrategy }) => {
+        const update = pakkuProjectId ? updates?.entries[pakkuProjectId] : undefined;
+        return <div key={mod.id} className="mod-sidebar-entry">
+          <button className="sidebar-row stacked" title={mod.id} onClick={() => open(mod.id, mod.name)}>
+            <span>{mod.name}</span>
+            <span className="pack-chips">
+              <span>{side ?? "Unknown side"}</span><span>{mod.version ?? "Unknown version"}</span>
+              {isLibrary && <span>Library</span>}{isOrphanLibrary && <span className="pack-warning">Orphan</span>}
+              <AuditUpdateBadge update={update} updateStrategy={updateStrategy} />
+            </span>
+          </button>
+          {update?.projectUrl && <PlatformLink platform={update.platform} url={update.projectUrl} />}
+        </div>;
+      })}
       {matches && !matches.length && <p className="pane-message">No mods match this filter.</p>}
     </div>
   </>;

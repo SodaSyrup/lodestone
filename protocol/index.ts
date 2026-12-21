@@ -352,6 +352,50 @@ export interface PakkuProject {
   dependencies?: string[];
   modrinthSlug?: string;
   curseforgeSlug?: string;
+  modrinthId?: string;
+  curseforgeId?: string;
+  sha512?: string;
+  currentVersionId?: string;
+  updateStrategy?: string;
+  modrinthUrl?: string;
+  curseforgeUrl?: string;
+}
+
+export interface ModUpdateEntry {
+  projectId: string;
+  platform: "modrinth" | "curseforge";
+  status: "up_to_date" | "update_available" | "pinned" | "unsupported" | "unknown";
+  currentFile?: string;
+  latestVersionNumber?: string;
+  latestFileName?: string;
+  releaseType?: "release" | "beta" | "alpha";
+  datePublished?: string;
+  changelog?: string;
+  projectUrl?: string;
+  iconUrl?: string;
+}
+
+export interface PlatformUpdatesResponse {
+  checkedAt: string;
+  mcVersion: string;
+  loader: string;
+  updateCount: number;
+  pinnedCount: number;
+  curseforgeConfigured: boolean;
+  entries: Record<string, ModUpdateEntry>;
+}
+
+export interface PlatformSearchHit {
+  platform: "modrinth";
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  author: string;
+  downloads: number;
+  iconUrl?: string;
+  projectUrl: string;
+  categories: string[];
 }
 
 export interface PakkuPublishConfig {
@@ -395,6 +439,8 @@ export interface PackNoteEntry {
 
 export interface ModAuditEntry {
   mod: ModEntry;
+  pakkuProjectId?: string;
+  updateStrategy?: string;
   customTags: string[];
   note: string;
   side?: string;

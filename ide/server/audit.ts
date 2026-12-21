@@ -24,9 +24,11 @@ export function modAudit(snapshot: Snapshot, pakku: PakkuSummary, notes: PackNot
     const inputs = [...recipe.ingredients, ...(recipe.grid?.filter((slot) => slot !== null) ?? [])];
     reference([recipe.id, recipe.type, recipe.result?.item, ...inputs.map((input) => "item" in input ? input.item : input.tag)]);
   }
+  const projectsByMod = new Map<string, PakkuSummary["mods"][number]>();
   for (const project of pakku.mods) {
     const id = aliases.get(normalize(project.id)) ?? project.id;
     aliases.set(normalize(project.id), id);
+    projectsByMod.set(id, project);
     const existing = mods.get(id);
     const dependencies = new Map((existing?.dependencies ?? []).map((dependency) => [dependency.id, dependency]));
     for (const dependency of project.dependencies ?? []) {
@@ -59,7 +61,8 @@ export function modAudit(snapshot: Snapshot, pakku: PakkuSummary, notes: PackNot
     const isLibrary = mod.isLibrary === true || customTags.some((tag) => tag.toLowerCase() === "library");
     const dependents = [...(requiredBy.get(mod.id) ?? [])].sort();
     const referencedByRegistries = namespaceCounts.get(mod.id) ?? 0;
-    return { mod, customTags, note: note?.note ?? "", side: mod.side, source: mod.source, requiredBy: dependents,
+    const project = projectsByMod.get(mod.id);
+    return { mod, pakkuProjectId: project?.id, updateStrategy: project?.updateStrategy, customTags, note: note?.note ?? "", side: mod.side, source: mod.source, requiredBy: dependents,
       isLibrary, isOrphanLibrary: isLibrary && !dependents.length && !referencedByRegistries, referencedByRegistries };
   });
 }

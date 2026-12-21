@@ -799,3 +799,42 @@ dialog form, dialog label { display: grid; gap: 8px; }
 .pakku-project { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .pakku-project-info { min-width: 0; overflow-wrap: anywhere; }
 .pakku-project-info > small { color: var(--muted); }
+
+.platform-check { align-items: center; }
+.platform-check small { color: var(--muted); }
+.platform-link { color: inherit; white-space: nowrap; text-decoration: none; }
+.platform-link:hover { text-decoration: underline; }
+.change-badge.platform-update-badge { color: var(--added); width: fit-content; }
+.change-badge.platform-pinned { color: var(--gold); width: fit-content; }
+.platform-update summary { cursor: pointer; }
+.platform-update small { display: block; margin-top: 6px; color: var(--muted); }
+.platform-update p { margin: 6px 0; }
+.platform-changelog {
+  max-height: 180px;
+  overflow: auto;
+  margin: 6px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.platform-search-results {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+}
+.platform-search-results li { display: flex; align-items: start; gap: 8px; padding: 8px; }
+.platform-search-results li + li { border-top: 1px solid var(--line); }
+.platform-search-results li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.platform-search-results small { display: block; color: var(--muted); }
+.platform-search-results p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin: 4px 0 0;
+}
+.mod-sidebar-entry { position: relative; }
+.mod-sidebar-entry:has(> .platform-link) > button { padding-right: 95px; }
+.mod-sidebar-entry > .platform-link { position: absolute; top: 5px; right: 7px; }

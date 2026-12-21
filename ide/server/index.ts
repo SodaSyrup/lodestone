@@ -10,6 +10,7 @@ import { isRegistryKind, isSampleSnapshot, RegistryStore } from "./store";
 import { dataDir, object, readJson, string, writeJson } from "./local-json";
 import { createPrismInstance, installBridgeToInstance, listPrismInstances, PrismNotFound, updatePrismInstance, validGroup } from "./prism";
 import { pakkuSummary, syncOverrides, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
+import { cachedPlatformUpdates, checkPlatformUpdates, searchModrinth } from "./platforms";
 import { loadNotes, saveNote } from "./pack-meta";
 import { modAudit } from "./audit";
 import { progression } from "./progression";
@@ -221,6 +222,7 @@ async function post(request: Request, path: string) {
   }
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return failure("Expected a JSON object.");
+  if (path === "/api/platforms/check-updates") return Response.json(await checkPlatformUpdates(workspace.packPath, body.force === true));
   if (path === "/api/run-configs") return Response.json(saveRunConfigs(body));
   if (path === "/api/run-configs/execute") {
     if (typeof body.id !== "string" || !body.id) return failure("Enter a configuration ID.");
@@ -443,6 +445,7 @@ const server = Bun.serve({
         if (url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/run-configs/execute" || url.pathname === "/api/reload" || url.pathname === "/api/file" || url.pathname === "/api/workspace/browse") {
           server.timeout(request, 0);
         }
+        if (url.pathname === "/api/platforms/check-updates") server.timeout(request, 0);
         return await post(request, url.pathname);
       } catch (error) {
         if (error instanceof PrismNotFound) return failure(error.message, 404);
@@ -489,6 +492,13 @@ const server = Bun.serve({
       if (url.pathname === "/api/run-configs") return Response.json(loadRunConfigs());
       if (url.pathname === "/api/workspace") return Response.json(workspace);
       if (url.pathname === "/api/prism/instances") return Response.json(await listPrismInstances(workspace.prismRoot));
+      if (url.pathname === "/api/platforms/updates") return Response.json(cachedPlatformUpdates(workspace.packPath));
+      if (url.pathname === "/api/platforms/search") {
+        const query = url.searchParams.get("q") ?? "";
+        if (query.length > 200) return failure("Use a search term of 200 characters or fewer.");
+        const { minecraftVersion, loader } = pakkuSummary(workspace.packPath);
+        return Response.json(await searchModrinth(query, minecraftVersion, loader ?? undefined));
+      }
       if (url.pathname === "/api/pakku") return Response.json(pakkuSummary(workspace.packPath));
       if (url.pathname === "/api/notes") return Response.json(loadNotes(workspace.packPath));
       if (url.pathname === "/api/mods/audit") return Response.json(modAudit(

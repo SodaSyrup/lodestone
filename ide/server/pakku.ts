@@ -39,10 +39,21 @@ function readPackFile(path: string) {
   }
 }
 
+type LockedPlatformFile = {
+  platform: "modrinth" | "curseforge";
+  id?: string;
+  parentId?: string;
+  name?: string;
+  sha512?: string;
+  mcVersions: unknown[];
+  loaders: unknown[];
+};
+
 type PakkuPack = PakkuSummary & {
   loader: PakkuLoader | null;
   jarProjects: Map<string, string>;
   aliases: Map<string, string>;
+  platformFiles: Map<string, LockedPlatformFile[]>;
 };
 
 const projectId = (value: unknown) => typeof value === "number" ? String(value) : string(value);
@@ -51,7 +62,8 @@ export const normalizeModId = (id: string) => id.toLowerCase().replace(/[-_ ]/g,
 export function readPakkuPack(packPath: string | null): PakkuPack {
   const jarProjects = new Map<string, string>();
   const aliases = new Map<string, string>();
-  if (!packPath) return { detected: false, packPath, projectCount: 0, hasManifest: false, hasLockfile: false, projects: [], mods: [], loader: null, jarProjects, aliases };
+  const platformFiles = new Map<string, LockedPlatformFile[]>();
+  if (!packPath) return { detected: false, packPath, projectCount: 0, hasManifest: false, hasLockfile: false, projects: [], mods: [], loader: null, jarProjects, aliases, platformFiles };
   const manifest = join(packPath, "pakku.json");
   const lock = join(packPath, "pakku-lock.json");
   const config = readPackFile(manifest);
@@ -103,19 +115,38 @@ export function readPakkuPack(packPath: string | null): PakkuPack {
       if (dependency && dependency !== id) dependencies.push(dependency);
     }
     const sources = projectSources(project, files);
+    const platformEntries = files.flatMap((file): LockedPlatformFile[] => {
+      if (file.type !== "modrinth" && file.type !== "curseforge") return [];
+      return [{ platform: file.type, id: projectId(file.id), parentId: projectId(file.parent_id),
+        name: string(file.file_name), sha512: string(object(file.hashes).sha512)?.toLowerCase(),
+        mcVersions: list(file.mc_versions), loaders: list(file.loaders) }];
+    });
+    platformFiles.set(id, platformEntries);
+    const modrinth = platformEntries.find((file) => file.platform === "modrinth");
+    const curseforge = platformEntries.find((file) => file.platform === "curseforge");
+    const modrinthSlug = string(object(project.slug).modrinth);
+    const curseforgeSlug = string(object(project.slug).curseforge);
+    const modrinthId = projectId(object(project.id).modrinth) ?? modrinth?.parentId;
+    const curseforgeId = projectId(object(project.id).curseforge) ?? curseforge?.parentId;
+    const modrinthKey = modrinthSlug ?? modrinthId;
     const first = files[0];
     const fileName = string(first?.file_name);
     const version = fileName && versionFromFileName(fileName, [...minecraftVersions, ...list(first?.mc_versions)]);
     return { id, name: platformValue(project.name), type: string(settings.type ?? project.type)?.toUpperCase(),
       side: (string(settings.side) ?? string(project.side))?.toLowerCase(), fileName,
-      modrinthSlug: string(object(project.slug).modrinth), curseforgeSlug: string(object(project.slug).curseforge),
+      modrinthSlug, curseforgeSlug, modrinthId, curseforgeId,
+      sha512: modrinth?.sha512, currentVersionId: (modrinth ?? curseforge)?.id,
+      updateStrategy: configured.map((key) => string(object(projectOverrides[key]).update_strategy)).find(Boolean),
+      modrinthUrl: modrinthKey ? modrinthProjectUrl(modrinthKey) : undefined,
+      curseforgeUrl: curseforgeSlug ? `https://www.curseforge.com/minecraft/mc-mods/${encodeURIComponent(curseforgeSlug)}` : undefined,
       source: sources.join(", ") || undefined, version: version || projectId(first?.id),
       dependencies: [...new Set(dependencies)] };
   });
   for (const [id, settings] of Object.entries(projectOverrides)) {
     if (configuredIds.has(id)) continue;
     const project = object(settings);
-    details.push({ id, type: string(project.type)?.toUpperCase(), side: string(project.side)?.toLowerCase() });
+    details.push({ id, type: string(project.type)?.toUpperCase(), side: string(project.side)?.toLowerCase(),
+      updateStrategy: string(project.update_strategy) });
   }
   const publish = object(config.publish);
   return { detected: hasManifest || hasLockfile, hasManifest, hasLockfile, packPath,
@@ -133,7 +164,7 @@ export function readPakkuPack(packPath: string | null): PakkuPack {
       releaseType: isReleaseType(publish.release_type) ? publish.release_type : undefined,
       changelog: string(publish.changelog), metadata: string(publish.metadata),
     } : undefined,
-    minecraftVersion: minecraftVersions[0], loader, jarProjects, aliases };
+    minecraftVersion: minecraftVersions[0], loader, jarProjects, aliases, platformFiles };
 }
 
 function projectKeys(id: string, project: Record<string, unknown>) {
@@ -303,8 +334,12 @@ export function versionFromFileName(file: string, minecraftVersions: unknown[]) 
   return suffix ? `${version.value}-${suffix[0]}` : version.value;
 }
 
+export function modrinthProjectUrl(slug: string) {
+  return `https://modrinth.com/project/${encodeURIComponent(slug)}`;
+}
+
 export function pakkuSummary(packPath: string | null): PakkuSummary {
-  const { jarProjects: _files, aliases: _aliases, ...summary } = readPakkuPack(packPath);
+  const { jarProjects: _files, aliases: _aliases, platformFiles: _platformFiles, ...summary } = readPakkuPack(packPath);
   return summary;
 }
 

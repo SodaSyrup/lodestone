@@ -552,7 +552,7 @@ function App() {
               label: `${selection.path.split("/").at(-1)} (${selection.staged ? "Staged" : "Diff"})` })} />
         </div>}
         {visitedViews.includes("mods") && <div className="sidebar-view" hidden={sidebarView !== "mods"}>
-          <ModsSidebar {...mods} open={(id, label) => openDocument({ key: JSON.stringify(["mods", id]), kind: "mods", id, label })} />
+          <ModsSidebar {...mods} updates={pakku.updates} open={(id, label) => openDocument({ key: JSON.stringify(["mods", id]), kind: "mods", id, label })} />
         </div>}
         {visitedViews.includes("pakku") && <div className="sidebar-view" hidden={sidebarView !== "pakku"}>
           <PakkuSidebar key={packPath} pakku={pakku} openWorkspace={() => setModal("bridge")} />
@@ -607,7 +607,8 @@ function App() {
         </div>}
         {editor?.kind === "git" && <GitDiff key={editor.key} selection={editor.selection} status={git.status} />}
         {editor?.kind === "mods" && <div className="pack-document">
-          {mod ? <ModCard key={editor.key} entry={mod} onSave={mods.onSave} /> : <p className="pane-message"
+          {mod ? <ModCard key={editor.key} entry={mod} onSave={mods.onSave}
+            update={mod.pakkuProjectId ? pakku.updates?.entries[mod.pakkuProjectId] : undefined} /> : <p className="pane-message"
             role={mods.error ? "alert" : "status"}>{mods.error ?? (mods.entries ? "Mod not found in this snapshot." : "Loading mod…")}</p>}
         </div>}
         {editor?.kind === "world" && <WorldData key={editor.key} selection={editor.selection} snapshot={snapshot}

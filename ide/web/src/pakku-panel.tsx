@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { CliActionResult, PakkuLoader, PakkuSummary } from "@lodestone/protocol";
+import type { CliActionResult, ModUpdateEntry, PakkuLoader, PakkuSummary, PlatformSearchHit, PlatformUpdatesResponse } from "@lodestone/protocol";
 import { postJson } from "./api";
 import { getJson } from "./compare";
 
@@ -37,6 +37,10 @@ function FilterPills({ label, options, selected, select }: {
 export function usePakku(workspaceRevision: number, onCommand: () => void, onPackChange: () => void) {
   const [result, setResult] = useState<{ workspaceRevision: number; summary: PakkuSummary }>();
   const summary = result?.workspaceRevision === workspaceRevision ? result.summary : undefined;
+  const [updateResult, setUpdateResult] = useState<{ workspaceRevision: number; data: PlatformUpdatesResponse | null }>();
+  const updates = updateResult?.workspaceRevision === workspaceRevision ? updateResult.data : null;
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateError, setUpdateError] = useState("");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -53,6 +57,28 @@ export function usePakku(workspaceRevision: number, onCommand: () => void, onPac
     });
     return () => controller.abort();
   }, [busy, workspaceRevision]);
+
+  useEffect(() => {
+    if (busy || checkingUpdates) return;
+    const controller = new AbortController();
+    void getJson<PlatformUpdatesResponse | null>("/api/platforms/updates", controller.signal).then((data) => {
+      if (!controller.signal.aborted) setUpdateResult({ workspaceRevision, data });
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [busy, checkingUpdates, workspaceRevision]);
+
+  async function checkUpdates() {
+    setCheckingUpdates(true);
+    setUpdateError("");
+    try {
+      const data = await postJson<PlatformUpdatesResponse>("/api/platforms/check-updates", { force: true });
+      setUpdateResult({ workspaceRevision, data });
+    } catch (error) {
+      setUpdateError((error as Error).message);
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }
 
   function setSummary(summary: PakkuSummary) {
     setResult({ workspaceRevision, summary });
@@ -73,6 +99,7 @@ export function usePakku(workspaceRevision: number, onCommand: () => void, onPac
 
   async function command(action: string, args: string[], success: string) {
     onCommand();
+    setUpdateResult(undefined);
     try {
       const result = await postJson<CliActionResult>("/api/cli/pakku", { action, args });
       if (!result.ok) throw new Error(`Pakku exited with code ${result.exitCode}. See Bridge Output.`);
@@ -82,7 +109,7 @@ export function usePakku(workspaceRevision: number, onCommand: () => void, onPac
     }
   }
 
-  return { summary, setSummary, busy, error: actionError || loadError, message, setMessage, run, command, onPackChange };
+  return { summary, setSummary, busy, updates, checkingUpdates, updateError, checkUpdates, error: actionError || loadError, message, setMessage, run, command, onPackChange };
 }
 
 type PakkuControls = ReturnType<typeof usePakku>;
@@ -277,18 +304,97 @@ export function PakkuDialog({ pakku, close, instancePath, openWorkspace, openSid
   </WorkspaceModal>;
 }
 
+export function PlatformLink({ platform, url }: { platform: ModUpdateEntry["platform"]; url: string }) {
+  return <a className="change-badge platform-link" href={url} target="_blank" rel="noreferrer">
+    {sourceNames[platform]} <span aria-hidden="true">↗</span>
+  </a>;
+}
+
+function ModrinthSearch({ busy, add }: { busy: boolean; add: (slug: string) => void }) {
+  const [input, setInput] = useState("");
+  const query = input.trim();
+  const valid = !!query && !query.startsWith("-");
+  const [result, setResult] = useState<{ query: string; hits?: PlatformSearchHit[]; error?: string }>();
+  const canSearch = query.length >= 2 && valid && !query.includes("://");
+  const current = result?.query === query ? result : undefined;
+  useEffect(() => {
+    if (!canSearch) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams({ q: query });
+      void getJson<PlatformSearchHit[]>(`/api/platforms/search?${params}`, controller.signal).then((hits) => {
+        if (!controller.signal.aborted) setResult({ query, hits });
+      }).catch((error: Error) => {
+        if (!controller.signal.aborted) setResult({ query, error: error.message });
+      });
+    }, 300);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [query, canSearch]);
+
+  function addProject(slug: string) {
+    add(slug);
+    setInput("");
+    setResult(undefined);
+  }
+
+  return <>
+    <form className="prism-actions pakku-add" onSubmit={(event) => {
+      event.preventDefault();
+      if (!busy && valid) addProject(query);
+    }}>
+      <input type="search" aria-label="Search Modrinth" placeholder="Search Modrinth or enter a project URL"
+        maxLength={200} value={input} disabled={busy} onChange={(event) => setInput(event.target.value)} />
+      <button disabled={busy || !valid}>Add</button>
+    </form>
+    {canSearch && !current && <p role="status">Searching Modrinth…</p>}
+    {current?.error && <p className="pack-error" role="alert">{current.error}</p>}
+    {current?.hits && (current.hits.length ? <ul className="platform-search-results" aria-label="Modrinth search results">
+      {current.hits.map((hit) => <li key={hit.id}>
+        {hit.iconUrl && <img src={hit.iconUrl} alt="" width="32" height="32" loading="lazy" referrerPolicy="no-referrer" />}
+        <div>
+          <a href={hit.projectUrl} target="_blank" rel="noreferrer">{hit.title}</a>
+          <small>{hit.downloads.toLocaleString()} downloads</small>
+          <p>{hit.description}</p>
+        </div>
+        <button disabled={busy} aria-label={`Add ${hit.title}`} onClick={() => addProject(hit.slug)}>Add</button>
+      </li>)}
+    </ul> : <p role="status">No Modrinth projects match.</p>)}
+  </>;
+}
+
+function ProjectUpdate({ entry, pinned, canUpdate, update }: {
+  entry?: ModUpdateEntry; pinned: boolean; canUpdate: boolean; update: () => void;
+}) {
+  if (entry?.status === "update_available" || entry?.status === "pinned") {
+    const version = entry.latestVersionNumber ?? entry.latestFileName;
+    return <details className="platform-update">
+      <summary className={`change-badge ${pinned ? "platform-pinned" : "platform-update-badge"}`}>
+        {pinned ? (version ? `Pinned (${version})` : "Pinned") : `Update: ${version ?? "Available"}`}
+      </summary>
+      {entry.latestFileName && <small>{entry.latestFileName}</small>}
+      {entry.changelog ? <div className="platform-changelog">{entry.changelog}</div> : <p>No changelog available.</p>}
+      {!pinned && <button disabled={!canUpdate} onClick={update}>Update</button>}
+    </details>;
+  }
+  if (pinned) return <span className="change-badge platform-pinned">Pinned</span>;
+  if (entry?.status === "up_to_date") return <span className="change-badge">Up to date</span>;
+  return null;
+}
+
 export function PakkuSidebar({ pakku, openWorkspace }: PakkuViewProps) {
-  const { summary, setSummary, busy, run, command, setMessage, onPackChange } = pakku;
+  const { summary, setSummary, busy, run, command, setMessage, onPackChange, updates, checkingUpdates, updateError, checkUpdates } = pakku;
   const [search, setSearch] = useState("");
   const [side, setSide] = useState("All");
   const [type, setType] = useState("All");
-  const [input, setInput] = useState("");
+  const [updateFilter, setUpdateFilter] = useState("All");
   const query = search.trim().toLowerCase();
   const projects = (summary?.projects ?? []).map((project) => {
     const rawSide = project.side?.toUpperCase() ?? "BOTH";
     const rawType = project.type ?? "";
     return { ...project, side: sides.includes(rawSide) ? rawSide : "BOTH", type: projectTypes[rawType] ?? rawType };
   }).filter((project) => (side === "All" || side === project.side) && (type === "All" || type === project.type)
+    && (updateFilter !== "Updates" || updates?.entries[project.id]?.status === "update_available")
+    && (updateFilter !== "Pinned" || project.updateStrategy === "NONE")
     && [project.name, project.id, project.fileName, project.modrinthSlug, project.curseforgeSlug]
       .some((value) => value?.toLowerCase().includes(query)));
 
@@ -297,21 +403,20 @@ export function PakkuSidebar({ pakku, openWorkspace }: PakkuViewProps) {
       <PakkuStatus {...pakku} />
       {summary && !summary.hasManifest && <MissingManifest openWorkspace={openWorkspace} />}
       {summary?.hasManifest && <>
-        <form className="prism-actions pakku-add" onSubmit={(event) => {
-          event.preventDefault();
-          if (busy || !input.trim() || input.trim().startsWith("-")) return;
-          void run(async () => {
-            await command("add", [input.trim()], "Project added.");
-            setInput("");
-          });
-        }}>
-          <input aria-label="Add Project" placeholder="Project slug or URL" value={input} disabled={busy}
-            onChange={(event) => setInput(event.target.value)} />
-          <button disabled={busy || !input.trim() || input.trim().startsWith("-")}>Add</button>
-        </form>
+        <div className="prism-actions platform-check">
+          <button disabled={busy || checkingUpdates || !summary.hasLockfile} onClick={() => void checkUpdates()}>
+            {checkingUpdates ? "Checking updates…" : "Check Updates"}
+          </button>
+          {!!updates?.updateCount && <span className="change-badge platform-update-badge">{updates.updateCount} updates</span>}
+          <small role="status">{updates ? `Last checked ${new Date(updates.checkedAt).toLocaleString()}` : "No update check yet"}</small>
+        </div>
+        {updateError && <p role="alert" className="pack-error">{updateError}</p>}
+        <ModrinthSearch key={JSON.stringify([summary.packPath, summary.minecraftVersion, summary.loader])}
+          busy={busy} add={(slug) => void run(() => command("add", [slug], "Project added."))} />
         <div className="pakku-filters">
           <input type="search" aria-label="Search projects" placeholder="Search projects" value={search}
             onChange={(event) => setSearch(event.target.value)} />
+          <FilterPills label="Status" options={["Updates", "Pinned"]} selected={updateFilter} select={setUpdateFilter} />
           <FilterPills label="Side" options={sides} selected={side} select={setSide} />
           <FilterPills label="Type" options={types} selected={type} select={setType} />
         </div>
@@ -330,11 +435,13 @@ export function PakkuSidebar({ pakku, openWorkspace }: PakkuViewProps) {
               <small>{slugs.join(" · ")}</small>
               <div className="prism-actions">
                 {project.type && <span className="change-badge">{project.type}</span>}
-                {project.source?.split(", ").map((source) => <span className="change-badge" key={source}>
-                  {sourceNames[source] ?? source}
-                </span>)}
+                {project.modrinthUrl && <PlatformLink platform="modrinth" url={project.modrinthUrl} />}
+                {project.curseforgeUrl && <PlatformLink platform="curseforge" url={project.curseforgeUrl} />}
               </div>
               {project.fileName && <small>{project.fileName}</small>}
+              <ProjectUpdate entry={updates?.entries[project.id]} pinned={project.updateStrategy === "NONE"}
+                canUpdate={!busy && canRemove}
+                update={() => void run(() => command("update", [project.id], `Updated ${name}.`))} />
             </div>
             <div className="prism-actions">
               <select aria-label={`Side for ${name}`} value={project.side} disabled={busy} onChange={(event) => {
