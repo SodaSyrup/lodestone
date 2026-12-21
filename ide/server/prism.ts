@@ -162,7 +162,7 @@ export async function createPrismInstance(custom: string | null, body: Record<st
 
 export class PrismNotFound extends Error {}
 
-function minecraftPath(path: string) {
+export function minecraftPath(path: string) {
   const hidden = join(path, ".minecraft");
   const visible = join(path, "minecraft");
   return !existsSync(visible) && existsSync(hidden) ? hidden : visible;
@@ -320,8 +320,8 @@ function setGroup(folder: string, id: string, group: string | undefined) {
   const old = group && Object.hasOwn(groups, group) ? object(groups[group]) : {};
   const ids = Array.isArray(old.instances) ? old.instances : [];
   writeJson(path, {
-    ...original, formatVersion: original.formatVersion ?? "1",
-    groups: group ? { ...groups, [group]: { ...old, instances: [...new Set([...ids, id])] } } : groups,
+    ...original, formatVersion: "1",
+    groups: group ? { ...groups, [group]: { hidden: false, ...old, instances: [...new Set([...ids, id])] } } : groups,
   });
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { CliActionResult, CreatePrismInstanceRequest, InspectorStatus, PrismInstance, PrismListResponse, WorkspaceConfig } from "@lodestone/protocol";
+import type { CliActionResult, CreatePrismInstanceRequest, InspectorStatus, PakkuSummary, PakkuSyncResult, PrismInstance, PrismListResponse, WorkspaceConfig } from "@lodestone/protocol";
 import { getJson } from "./compare";
 import { postJson } from "./api";
 import { BrowseButton } from "./browse-button";
@@ -29,13 +29,19 @@ function memory(fields: FormData, key: string) {
   return value ? Number(value) : undefined;
 }
 
-function InstanceForm({ instance, group, busy, close, save }: {
+function InstanceForm({ instance, group, packDefaults, pakkuDetected, busy, close, save }: {
   instance?: PrismInstance;
   group: string | null;
+  packDefaults?: { minecraftVersion: string; loader: "neoforge" | "fabric"; loaders: Record<string, string> };
+  pakkuDetected?: boolean;
   busy: boolean;
   close: () => void;
   save: (fields: FormData, group: string) => void;
 }) {
+  const initialLoader = packDefaults?.loader ?? "neoforge";
+  const [selectedLoader, setSelectedLoader] = useState<"neoforge" | "fabric">(initialLoader);
+  const [loaderVersion, setLoaderVersion] = useState(packDefaults?.loaders[initialLoader] ?? "");
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
@@ -52,9 +58,14 @@ function InstanceForm({ instance, group, busy, close, save }: {
         <input name="name" defaultValue={instance?.name} required maxLength={80} />
       </label>
       {!instance && <>
-        <label>Minecraft Version<input name="minecraftVersion" defaultValue="1.21.1" required /></label>
-        <label>Loader<select name="loader"><option value="neoforge">NeoForge</option><option value="fabric">Fabric</option></select></label>
-        <label>Loader Version<input name="loaderVersion" placeholder="Recommended version" /></label>
+        <label>Minecraft Version<input name="minecraftVersion" defaultValue={packDefaults?.minecraftVersion ?? "1.21.1"} required /></label>
+        <label>Loader<select name="loader" value={selectedLoader} onChange={(event) => {
+          const next = event.target.value === "fabric" ? "fabric" : "neoforge";
+          setSelectedLoader(next);
+          setLoaderVersion(packDefaults?.loaders[next] ?? "");
+        }}><option value="neoforge">NeoForge</option><option value="fabric">Fabric</option></select></label>
+        <label>Loader Version<input name="loaderVersion" value={loaderVersion}
+          onChange={(event) => setLoaderVersion(event.target.value)} placeholder="Recommended version" /></label>
       </>}
       <label>Prism Group
         <input name="group" list="prism-groups" defaultValue={group ?? ""} placeholder="Ungrouped" maxLength={80} />
@@ -67,8 +78,9 @@ function InstanceForm({ instance, group, busy, close, save }: {
         <label>Java Path<input name="javaPath" defaultValue={instance.javaPath} /></label>
         <label>Notes<textarea name="notes" rows={4} defaultValue={instance.notes} /></label>
       </> : <>
-        <label className="prism-check"><input name="installBridge" type="checkbox" />Install Lodestone Bridge Mod</label>
-        <label className="prism-check"><input name="linkAsActive" type="checkbox" />Link as Active Instance</label>
+        {pakkuDetected && <label className="prism-check"><input name="installPakkuMods" type="checkbox" defaultChecked />Install Pakku Mods &amp; Overrides</label>}
+        <label className="prism-check"><input name="installBridge" type="checkbox" defaultChecked />Install Lodestone Bridge Mod</label>
+        <label className="prism-check"><input name="linkAsActive" type="checkbox" defaultChecked />Link as Active Instance</label>
       </>}
       <button className="primary-button">{instance ? "Save Instance Settings" : "Create Instance"}</button>
     </fieldset>
@@ -85,6 +97,7 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
 }) {
   const [list, setList] = useState<PrismListResponse>();
   const [settings, setSettings] = useState<WorkspaceConfig>();
+  const [pakku, setPakku] = useState<PakkuSummary>();
   const [testGroup, setTestGroup] = useState<string | null>(null);
   const [tab, setTab] = useState<(typeof prismTabs)[number][0]>("instances");
   const tabList = useRef<HTMLDivElement>(null);
@@ -96,9 +109,14 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
 
   useEffect(() => {
     const controller = new AbortController();
-    void getJson<WorkspaceConfig>("/api/workspace", controller.signal).then((config) => {
+    void Promise.all([
+      getJson<WorkspaceConfig>("/api/workspace", controller.signal),
+      getJson<PakkuSummary>("/api/pakku", controller.signal).catch(() => undefined),
+    ]).then(([config, pack]) => {
+      if (controller.signal.aborted) return;
       setSettings(config);
       setTestGroup(config.prismTestGroup ?? null);
+      if (pack) setPakku(pack);
     }).catch((error: Error) => { if (!controller.signal.aborted) setError(error.message); });
     return () => controller.abort();
   }, []);
@@ -154,12 +172,15 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
         loader: fields.get("loader") === "fabric" ? "fabric" : "neoforge",
         loaderVersion: String(fields.get("loaderVersion")).trim() || undefined,
         installBridge: fields.has("installBridge"), linkAsActive: fields.has("linkAsActive"),
+        installPakkuMods: fields.has("installPakkuMods"),
       };
-      const created = await postJson<PrismInstance>(instancesUrl, request);
+      if (request.installPakkuMods) onCommand();
+      const created = await postJson<PrismInstance & { sync?: PakkuSyncResult }>(instancesUrl, request);
       if (request.linkAsActive) onWorkspaceChange(await getJson<InspectorStatus>("/api/status"));
       setSearch("");
       setTab("instances");
       setMessage(`Created ${created.name}.`);
+      if (created.sync?.failed.length) setError(`Pack sync had ${created.sync.failed.length} failures. See Bridge Output for details.`);
     }
     setEditor(undefined);
     await refresh();
@@ -236,6 +257,7 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
           <button type="button" onClick={() => void run(refresh)}>Refresh</button>
         </div>
       </fieldset>
+      <small>If Prism Launcher is already open, restart it to see new or moved groups.</small>
     </form>
     <datalist id="prism-groups">
       {groups.map(({ name }) => name && <option key={name} value={name} />)}
@@ -295,6 +317,12 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
                     await refresh();
                     setMessage(`Bridge installed in ${item.name}.`);
                   })}>Install Bridge</button>
+                  {pakku?.detected && <button disabled={busy} onClick={() => void run(async () => {
+                    onCommand();
+                    close();
+                    await postJson<PakkuSyncResult>(instancesUrl + "/sync-pack", { dir: item.id });
+                    if (linked) onWorkspaceChange(await getJson<InspectorStatus>("/api/status"));
+                  })}>Sync Pack</button>}
                   <button disabled={busy} aria-expanded={instance?.id === item.id}
                     onClick={() => setEditor(item.id)}>Configure</button>
                 </div>
@@ -307,8 +335,18 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
       </div>
     </div>
     <div id="prism-pane-create" role="tabpanel" aria-labelledby="prism-tab-create" hidden={tab !== "create"}>
-      {tab === "create" && <InstanceForm key={testGroup} group={testGroup} busy={busy || !settings}
-        close={() => setTab("instances")} save={(fields, group) => void run(() => saveInstance(fields, group))} />}
+      {tab === "create" && (() => {
+        const loaders = pakku?.loaders ?? {};
+        const defaultLoader = loaders.fabric && !loaders.neoforge ? "fabric" : "neoforge";
+        const packDefaults = {
+          minecraftVersion: pakku?.mcVersions?.[0] ?? "1.21.1",
+          loader: defaultLoader as "neoforge" | "fabric",
+          loaders,
+        };
+        const formKey = `${testGroup ?? ""}|${packDefaults.minecraftVersion}|${defaultLoader}|${loaders[defaultLoader] ?? ""}`;
+        return <InstanceForm key={formKey} group={testGroup} packDefaults={packDefaults} pakkuDetected={pakku?.detected} busy={busy || !settings}
+          close={() => setTab("instances")} save={(fields, group) => void run(() => saveInstance(fields, group))} />;
+      })()}
     </div>
   </WorkspaceModal>;
 }

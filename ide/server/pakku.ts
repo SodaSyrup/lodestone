@@ -1,7 +1,8 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
-import type { PakkuLoader, PakkuProject, PakkuSummary, WorkspaceConfig } from "@lodestone/protocol";
-import { object, readJson, string, writeJson } from "./local-json";
+import { createHash } from "node:crypto";
+import { copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import type { PakkuLoader, PakkuProject, PakkuSummary, PakkuSyncResult, WorkspaceConfig } from "@lodestone/protocol";
+import { dataDir, object, readJson, string, writeJson } from "./local-json";
 
 const platforms = ["modrinth", "curseforge"];
 const targets = ["multiplatform", ...platforms];
@@ -358,14 +359,19 @@ function contains(parent: string, child: string) {
   return path === "" || (path !== ".." && !path.startsWith(`..${sep}`));
 }
 
-export function syncOverrides({ packPath, instancePath }: WorkspaceConfig) {
-  if (!packPath || !instancePath) throw new Error("Set both workspace paths first.");
+function overridePaths(packPath: string, instancePath: string) {
   const pack = realpathSync(packPath);
   const sources = detectedOverrides(pack, clientOverrideDirs).map((path) => join(pack, path));
   const target = realpathSync(instancePath);
   if (pack === target || sources.some((source) => contains(source, target) || contains(target, source))) {
     throw new Error("Use separate pack and instance folders outside the overrides folder.");
   }
+  return { sources, target };
+}
+
+export function syncOverrides({ packPath, instancePath }: Pick<WorkspaceConfig, "packPath" | "instancePath">) {
+  if (!packPath || !instancePath) throw new Error("Set both workspace paths first.");
+  const { sources, target } = overridePaths(packPath, instancePath);
   const files = new Map<string, string>();
   const folders = new Set<string>();
   function scan(from: string, to: string) {
@@ -393,4 +399,124 @@ export function syncOverrides({ packPath, instancePath }: WorkspaceConfig) {
     copyFileSync(from, to);
   }
   return { copied: files.size };
+}
+
+const pendingDownloads = new Map<string, Promise<void>>();
+
+function downloadableFile(value: unknown) {
+  const file = object(value);
+  const name = string(file.file_name);
+  const address = string(file.url);
+  const url = address?.startsWith("https://") ? URL.parse(address) : null;
+  if (!name || name === "." || name === ".." || /[<>:"/\\|?*\x00-\x1f]/.test(name) ||
+      !url || url.protocol !== "https:" || url.username || url.password) return;
+  const hashes = object(file.hashes);
+  const sha512 = string(hashes.sha512)?.toLowerCase();
+  const sha1 = string(hashes.sha1)?.toLowerCase();
+  const hash = sha512 && /^[a-f0-9]{128}$/.test(sha512) ? { algorithm: "sha512", value: sha512 }
+    : sha1 && /^[a-f0-9]{40}$/.test(sha1) ? { algorithm: "sha1", value: sha1 } : undefined;
+  const size = typeof file.size === "number" && Number.isSafeInteger(file.size) && file.size > 0 ? file.size : undefined;
+  return { name, url, type: file.type, hash, size };
+}
+
+async function matchesFile(path: string, size?: number, hash?: { algorithm: string; value: string }) {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (!info?.isFile() || !info.size || (size !== undefined && info.size !== size)) return false;
+  if (!hash) return true;
+  const digest = createHash(hash.algorithm);
+  for await (const chunk of createReadStream(path)) digest.update(chunk);
+  return digest.digest("hex") === hash.value;
+}
+
+async function downloadFile(file: NonNullable<ReturnType<typeof downloadableFile>>, path: string) {
+  const temp = `${path}.${crypto.randomUUID()}.tmp`;
+  try {
+    const response = await fetch(file.url, {
+      headers: { "User-Agent": "SodaSyrup/Lodestone (https://github.com/SodaSyrup/lodestone)" },
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (!response.ok || !response.body) throw new Error(`Download returned HTTP ${response.status}.`);
+    await Bun.write(temp, response);
+    if (!await matchesFile(temp, file.size, file.hash)) throw new Error("Downloaded file does not match the lockfile.");
+    renameSync(temp, path);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+export async function syncPakkuToInstance(packPath: string, targetInstancePath: string,
+  onOutput: (message: string, stream: "stdout" | "stderr") => void): Promise<PakkuSyncResult> {
+  const lock = object(readJson(join(packPath, "pakku-lock.json")));
+  if (!Array.isArray(lock.projects)) throw new Error("pakku-lock.json must contain a projects array.");
+  const { target } = overridePaths(packPath, targetInstancePath);
+  const cache = resolve(dataDir, "download-cache");
+  mkdirSync(cache, { recursive: true });
+  const projects = lock.projects.map(object).filter((project) => string(project.side)?.toUpperCase() !== "SERVER");
+  const result: PakkuSyncResult = { installed: 0, cached: 0, failed: [], overridesCopied: 0 };
+  function fail(name: string, error: unknown) {
+    const reason = error instanceof Error ? error.message : String(error);
+    result.failed.push({ name, reason });
+    onOutput(`${name}: ${reason}`, "stderr");
+  }
+  onOutput(`Syncing ${projects.length} Pakku projects.`, "stdout");
+  let next = 0;
+  async function syncProjects() {
+    while (next < projects.length) {
+      const project = projects[next++];
+      const files = list(project.files).flatMap((value) => downloadableFile(value) ?? []);
+      const file = files.find(({ type }) => type === "modrinth") ?? files[0];
+      const name = file?.name ?? platformValue(project.name) ?? platformValue(project.slug) ?? string(project.pakku_id) ?? "Pakku project";
+      try {
+        if (!file) throw new Error("No downloadable HTTPS file in the lockfile.");
+        const type = string(project.type)?.toUpperCase();
+        const folder = join(target, type === "RESOURCEPACK" ? "resourcepacks" : type === "SHADERPACK" ? "shaderpacks" : "mods");
+        mkdirSync(folder, { recursive: true });
+        if (!isDirectory(folder)) throw new Error("The instance content folder must be a regular folder.");
+        const key = file.hash?.algorithm === "sha512" ? file.hash.value : createHash("sha256").update(file.url.href).digest("hex");
+        const cachedPath = join(cache, key);
+        const destination = join(folder, file.name);
+        if (await matchesFile(cachedPath, file.size, file.hash)) {
+          result.cached++;
+        } else {
+          let download = pendingDownloads.get(cachedPath);
+          if (download) {
+            await download;
+            result.cached++;
+          } else {
+            onOutput(`Downloading ${name}.`, "stdout");
+            download = downloadFile(file, cachedPath);
+            pendingDownloads.set(cachedPath, download);
+            try {
+              await download;
+            } finally {
+              pendingDownloads.delete(cachedPath);
+            }
+          }
+        }
+        if (await matchesFile(destination, lstatSync(cachedPath).size, file.hash)) {
+          onOutput(`Already installed ${name}.`, "stdout");
+          continue;
+        }
+        const temp = `${destination}.${crypto.randomUUID()}.tmp`;
+        try {
+          copyFileSync(cachedPath, temp);
+          renameSync(temp, destination);
+        } finally {
+          rmSync(temp, { force: true });
+        }
+        result.installed++;
+        onOutput(`Installed ${name}.`, "stdout");
+      } catch (error) {
+        fail(name, error);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(8, projects.length) }, syncProjects));
+  try {
+    result.overridesCopied = syncOverrides({ packPath, instancePath: target }).copied;
+  } catch (error) {
+    fail("Overrides", error);
+  }
+  onOutput(`Pack sync complete. Installed ${result.installed}, cache hits ${result.cached}, overrides copied ${result.overridesCopied}, failed ${result.failed.length}.`, "stdout");
+  return result;
 }

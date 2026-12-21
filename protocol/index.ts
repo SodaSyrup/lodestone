@@ -364,6 +364,7 @@ export interface CreatePrismInstanceRequest {
   loaderVersion?: string;
   group?: string;
   installBridge?: boolean;
+  installPakkuMods?: boolean;
   minMemoryMb?: number;
   maxMemoryMb?: number;
   linkAsActive?: boolean;
@@ -377,6 +378,13 @@ export interface UpdatePrismInstanceRequest {
   maxMemoryMb?: number;
   javaPath?: string;
   notes?: string;
+}
+
+export interface PakkuSyncResult {
+  installed: number;
+  cached: number;
+  failed: Array<{ name: string; reason: string }>;
+  overridesCopied: number;
 }
 
 export interface PakkuProject {

@@ -1,7 +1,7 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { PROGRESSION_EXCLUDED_ITEMS, type CreateVersionResult, type InspectorEvent, type InspectorStatus,
-  type ReleaseVersionRequest, type ReleaseVersionResult, type ReloadRequest, type RunConfig,
+  type PakkuSyncResult, type ReleaseVersionRequest, type ReleaseVersionResult, type ReloadRequest, type RunConfig,
   type RunConfigExecutionResult, type WorkspaceConfig } from "@lodestone/protocol";
 import { sampleChanges, sampleMods, sampleSnapshots } from "./sample";
 import { browsePath } from "./browse";
@@ -10,8 +10,8 @@ import { versionDiff } from "./diff";
 import { isRegistryKind, isSampleSnapshot, RegistryStore } from "./store";
 
 import { dataDir, object, readJson, stateDir, string, workspaceDataPath, writeJson } from "./local-json";
-import { createPrismInstance, installBridgeToInstance, listPrismInstances, PrismNotFound, updatePrismInstance, validGroup } from "./prism";
-import { pakkuSummary, preparePakkuVersion, syncOverrides, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
+import { createPrismInstance, findPrismInstance, installBridgeToInstance, listPrismInstances, minecraftPath, PrismNotFound, updatePrismInstance, validGroup } from "./prism";
+import { pakkuSummary, preparePakkuVersion, syncOverrides, syncPakkuToInstance, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
 import { cachedPlatformUpdates, checkPlatformUpdates, getModrinthIcons, getModrinthProject, searchModrinth } from "./platforms";
 import { loadEquipmentStages, loadMilestones, loadNotes, saveEquipmentStage, saveMilestone, saveNote } from "./pack-meta";
 import { modAudit } from "./audit";
@@ -448,11 +448,51 @@ async function post(request: Request, path: string) {
   }
   if (path === "/api/workspace/sync-overrides") return Response.json(syncOverrides(workspace));
   if (path === "/api/prism/instances") {
+    const { packPath } = workspace;
+    const pack = pakkuSummary(packPath);
+    const requestedLoader = body.loader === "fabric" ? "fabric" : "neoforge";
+    const packLoaderVersion = pack.loaders?.[requestedLoader];
+    const hasLoaderVersion = typeof body.loaderVersion === "string" && body.loaderVersion.trim().length > 0;
     const instance = await createPrismInstance(workspace.prismRoot, {
-      group: workspace.prismTestGroup ?? undefined, ...body,
+      minecraftVersion: pack.mcVersions?.[0],
+      group: workspace.prismTestGroup ?? undefined,
+      ...body,
+      loaderVersion: hasLoaderVersion ? body.loaderVersion : packLoaderVersion,
     });
+    let sync: PakkuSyncResult | undefined;
+    if (body.installPakkuMods === true && packPath && pack.hasLockfile) {
+      try {
+        sync = await syncPakkuToInstance(packPath, instance.instancePath, cliOutput);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        cliOutput(reason, "stderr");
+        sync = { installed: 0, cached: 0, failed: [{ name: "Pack sync", reason }], overridesCopied: 0 };
+      }
+    }
     if (body.linkAsActive === true) saveWorkspace({ ...workspace, instancePath: instance.instancePath });
-    return Response.json(instance, { status: 201 });
+    return Response.json({ ...instance, sync }, { status: 201 });
+  }
+  if (path === "/api/prism/instances/sync-pack") {
+    const { packPath, instancePath, prismRoot } = workspace;
+    if (!packPath || !pakkuSummary(packPath).hasLockfile) throw new Error("Set a pack folder with a Pakku lockfile.");
+    const dir = body.dir ?? instancePath;
+    if (!dir) throw new Error("Select an instance to sync.");
+    let folder: string | undefined;
+    try {
+      folder = findPrismInstance(prismRoot, dir).folder;
+    } catch (error) {
+      if (!(error instanceof PrismNotFound) || dir !== instancePath) throw error;
+    }
+    const target = folder ? minecraftPath(folder) : dir;
+    if (folder) mkdirSync(target, { recursive: true });
+    const result = await syncPakkuToInstance(packPath, target, cliOutput);
+    const activePath = workspace.instancePath;
+    const active = activePath && existsSync(activePath) && realpathSync(activePath);
+    if (active && (active === realpathSync(target) || (folder && active === realpathSync(folder)))) {
+      scanWorkspace({ ...workspace, instancePath: target });
+      publish();
+    }
+    return Response.json(result);
   }
   if (path === "/api/prism/instances/update") return Response.json(updatePrismInstance(workspace.prismRoot, body));
   if (path === "/api/prism/instances/install-bridge") {
@@ -560,9 +600,14 @@ const server = Bun.serve({
         if (url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/run-configs/execute" || url.pathname === "/api/versions/release" || url.pathname === "/api/reload" || url.pathname === "/api/file" || url.pathname === "/api/workspace/browse") {
           server.timeout(request, 0);
         }
-        if (url.pathname === "/api/platforms/check-updates") server.timeout(request, 0);
+        if (["/api/platforms/check-updates", "/api/prism/instances", "/api/prism/instances/sync-pack"].includes(url.pathname)) {
+          server.timeout(request, 0);
+        }
         return await post(request, url.pathname);
       } catch (error) {
+        if (url.pathname === "/api/prism/instances/sync-pack") {
+          cliOutput(error instanceof Error ? error.message : "Could not sync the pack.", "stderr");
+        }
         if (error instanceof GitBranchExists || error instanceof GitReleaseConflict) return failure(error.message, 409);
         if (error instanceof PrismNotFound) return failure(error.message, 404);
         if ((error as NodeJS.ErrnoException).code === "EEXIST") return failure("A folder with this name already exists.", 409);
