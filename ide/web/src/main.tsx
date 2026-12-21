@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   PROTOCOL_VERSION, RELOAD_SCOPES, type InspectorEvent, type InspectorStatus, type Snapshot,
-  type SnapshotMetadata, type RegistryDetail, type ReloadScope,
+  type SnapshotMetadata, type RegistryDetail, type ReloadScope, type WorkspaceConfig,
 } from "@lodestone/protocol";
 import { Compare, CompareSidebar, getJson, snapshotLabel, type Comparison } from "./compare";
 import { Inspector, JsonPane, Scope, VisualEditor, editorModes, type EditorMode } from "./editor";
@@ -11,6 +11,7 @@ import { Explorer, Icon, QuickOpen, SearchPane, entryKey, entryName, namespace, 
 import { postJson } from "./api";
 import { ModCard, ModsSidebar, Progression, ProgressionSidebar, useModAudit } from "./pack-views";
 import { SetupGate } from "./setup-gate";
+import { MenuBar, type Menu } from "./menubar";
 import { WorkspaceDialog } from "./workspace";
 import { WorkspaceFile } from "./workspace-file";
 import { Overlay } from "./overlay";
@@ -79,6 +80,7 @@ function App() {
   const fileRequest = useRef(0);
   const [documentKey, setDocumentKey] = useState<string>();
   const [workspaceRevision, setWorkspaceRevision] = useState(Date.now);
+  const [workspaceConfig, setWorkspaceConfig] = useState<WorkspaceConfig>();
   const git = useGit(workspaceRevision);
   const gitCount = git.status?.files.length ?? 0;
   const [sidebarView, setSidebarView] = useState<SidebarView>("explorer");
@@ -87,6 +89,8 @@ function App() {
   const [inspectorOpen, setInspectorOpen] = useState(() => window.innerWidth > 620);
   const [panel, setPanel] = useState<Panel>("pending");
   const [panelOpen, setPanelOpen] = useState(true);
+  const [fileFocusRequest, setFileFocusRequest] = useState(0);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [modal, setModal] = useState<"bridge" | "freeze" | "quick">();
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -107,6 +111,25 @@ function App() {
   const version = status ? snapshotLabel(status.snapshot) : "";
   const pending = status?.pendingChanges ?? [];
   const live = status?.connection === "live";
+  const activeEntry = !editor && !fileActive ? entry : undefined;
+  const copyId = editor?.kind === "mods" ? editor.id : activeEntry?.id;
+  const hasTabs = !!(workspace.tabs.length || file || documents.length);
+  const { packPath, instancePath } = workspaceConfig ?? {};
+  const gitUnavailable = !git.status?.isRepo || git.busy || busy;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void getJson<WorkspaceConfig>("/api/workspace", controller.signal).then((config) => {
+      if (!controller.signal.aborted) setWorkspaceConfig(config);
+    }).catch(() => {
+      if (!controller.signal.aborted) setWorkspaceConfig(undefined);
+    });
+    return () => controller.abort();
+  }, [workspaceRevision]);
+
+  useEffect(() => {
+    if (fileFocusRequest) fileInput.current?.focus();
+  }, [fileFocusRequest]);
 
   async function openFile(path: string, refresh = false) {
     if (path === file?.path && (!refresh || fileDirty)) {
@@ -288,6 +311,17 @@ function App() {
     });
   }
 
+  function closeAllTabs() {
+    if (fileDirty && !window.confirm("Discard changes to the open file?")) return;
+    fileRequest.current++;
+    setFile(undefined);
+    setFileDirty(false);
+    setFileActive(false);
+    setDocuments([]);
+    setDocumentKey(undefined);
+    setTabState({});
+  }
+
   function setMode(mode: EditorMode) {
     if (activeId && entry) updateTabs(activeId, (current) => ({
       ...current, tabs: current.tabs.map((tab) => tab.key === entry.key ? { ...tab, mode } : tab),
@@ -344,6 +378,52 @@ function App() {
     setPanel("pending");
   }
 
+  function refreshWorkspace(next: InspectorStatus) {
+    setSnapshots([]);
+    setStatus(next);
+    setStatusError("");
+    setRevision((value) => value + 1);
+    setWorkspaceRevision((value) => value + 1);
+    setDocuments((tabs) => tabs.filter(({ kind }) => kind !== "git"));
+    if (editor?.kind === "git") setDocumentKey(undefined);
+  }
+
+  async function runWorkspaceAction(action: "rescan" | "sync-overrides") {
+    setBusy(true);
+    setNotice("");
+    try {
+      if (action === "rescan") {
+        refreshWorkspace(await postJson<InspectorStatus>("/api/workspace/rescan", {}));
+        setNotice("Pack scan complete.");
+      } else {
+        const { copied } = await postJson<{ copied: number }>("/api/workspace/sync-overrides", {});
+        setWorkspaceRevision((value) => value + 1);
+        setRevision((value) => value + 1);
+        setNotice(`Copied ${copied} override files.`);
+      }
+    } catch (error) {
+      setNotice((error as Error).message);
+      log((error as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyActiveId() {
+    if (!copyId) return;
+    try {
+      await navigator.clipboard.writeText(copyId);
+      setNotice("Copied ID.");
+    } catch {
+      setNotice("Could not copy the ID.");
+    }
+  }
+
+  function showOutput() {
+    setPanel("output");
+    setPanelOpen(true);
+  }
+
   const connection = statusError || (live ? "Live Bridge" : status ? "Offline Cache" : "Connecting");
   const commands = [
     ...(Object.keys(sidebarLabels) as SidebarView[]).map((view) => ({
@@ -356,10 +436,65 @@ function App() {
     ...(entry && !fileActive && !editor ? editorModes.map((mode) => ({ name: `Show ${mode} Editor`, run: () => setMode(mode) })) : []),
   ];
 
+  const menus: Menu[] = [
+    { label: "File", items: [
+      { label: "Quick Open...", shortcut: "Ctrl+K", run: () => setModal("quick") },
+      { label: "Open Workspace File...", run: () => {
+        setPanel("pending");
+        setPanelOpen(true);
+        setFileFocusRequest((request) => request + 1);
+      } },
+      null,
+      { label: "Close Active Tab", disabled: !selected, run: () => { if (selected) closeTab(selected); } },
+      { label: "Close All Tabs", disabled: !hasTabs, run: closeAllTabs },
+    ] },
+    { label: "Edit", items: [
+      { label: "Search Registries", run: () => showSidebar("search") },
+      { label: "Copy Active ID", disabled: !copyId, run: copyActiveId },
+      null,
+      ...editorModes.map((mode) => ({ label: `${mode} Mode`, disabled: !activeEntry, run: () => setMode(mode) })),
+    ] },
+    { label: "View", items: [
+      ...(Object.keys(sidebarLabels) as SidebarView[]).map((view) => ({
+        label: sidebarLabels[view], run: () => showSidebar(view),
+      })),
+      null,
+      { label: "Toggle Left Sidebar", run: () => setSidebarOpen((value) => !value) },
+      { label: "Toggle Right Inspector", run: () => setInspectorOpen((value) => !value) },
+      { label: "Toggle Bottom Panel", run: () => setPanelOpen((value) => !value) },
+    ] },
+    { label: "Workspace", items: [
+      { label: "Workspace Settings...", run: () => setModal("bridge") },
+      { label: "Rescan Pack & JARs", disabled: busy || !(packPath || instancePath), run: () => runWorkspaceAction("rescan") },
+      { label: "Freeze Current Version...", disabled: busy || !activeId, run: () => setModal("freeze") },
+      null,
+      { label: "Sync Pakku Overrides", disabled: busy || !packPath || !instancePath || packPath === instancePath,
+        run: () => runWorkspaceAction("sync-overrides") },
+      { label: "Reload Server Data (/reload)", disabled: busy || !live, run: () => reload("SERVER_DATA") },
+      { label: "Reload Client Assets", disabled: busy || !live, run: () => reload("CLIENT_ASSETS") },
+    ] },
+    { label: "Git", items: [
+      { label: "Open Source Control", run: () => showSidebar("git") },
+      null,
+      ...["Fetch", "Pull", "Push"].map((label) => ({
+        label, disabled: gitUnavailable, run: () => {
+          showSidebar("git");
+          showOutput();
+          void git.run("remote", { action: label.toLowerCase() });
+        },
+      })),
+      { label: "Refresh Git Status", disabled: gitUnavailable, run: () => {
+        showSidebar("git");
+        void git.refresh();
+      } },
+    ] },
+  ];
+
   return <AssetRevision.Provider value={`${workspaceRevision}-${live}`}><div className="workbench">
     <header className="title-bar">
-      <div className="brand"><Icon name="brand" /><strong>Lodestone</strong>{version && <code>{version}</code>}</div>
-      <button className="command-button" onClick={() => setModal("quick")}><Icon name="search" />
+      <div className="brand"><Icon name="brand" /><strong>Lodestone</strong></div>
+      <MenuBar menus={menus} />
+      <button className="command-button" aria-label="Quick Open" onClick={() => setModal("quick")}><Icon name="search" />
         <span>Search items, tags, recipes...</span><kbd>Ctrl+K</kbd></button>
       <div className="title-actions">
         <select aria-label="Active snapshot" title="Active snapshot" value={activeId ?? ""} disabled={busy || !snapshots.length}
@@ -369,7 +504,7 @@ function App() {
           {snapshots.map((item) => <option key={item.id} value={item.id}>{snapshotLabel(item)}{item.frozen ? " (frozen)" : ""}</option>)}
         </select>
         <button disabled={!activeId || busy} onClick={() => setModal("freeze")} title="Freeze snapshot">Freeze</button>
-        <button onClick={() => setModal("bridge")} title="Workspace settings"><span className={`status-dot ${live ? "live" : ""}`} />Workspace</button>
+        <span className="title-connection" title={connection} role="img" aria-label={connection}><span className={`status-dot ${live ? "live" : ""}`} /></span>
         <button className="icon-button" aria-label="Toggle Inspector" aria-pressed={inspectorOpen}
           title="Toggle Inspector" onClick={() => setInspectorOpen(!inspectorOpen)}><Icon name="inspector" /></button>
         <button className="icon-button" aria-label="Toggle Bottom Panel" aria-pressed={panelOpen}
@@ -386,7 +521,6 @@ function App() {
         <button aria-label={`Pending Changes (${pending.length})`} title="Pending Changes"
           aria-pressed={panelOpen && panel === "pending"} onClick={showPending}><Icon name="pending" />
           {!!pending.length && <span className="activity-count">{pending.length}</span>}</button>
-        <button aria-label="Workspace settings" title="Workspace settings" onClick={() => setModal("bridge")}><Icon name="bridge" /></button>
       </nav>
       <aside className="left-sidebar" aria-label={sidebarLabels[sidebarView]} hidden={!sidebarOpen}>
         <div className="sidebar-heading">{sidebarLabels[sidebarView]}</div>
@@ -408,7 +542,7 @@ function App() {
         </div>}
         {visitedViews.includes("git") && <div className="sidebar-view" hidden={sidebarView !== "git"}>
           <GitPanel key={workspaceRevision} git={git} openWorkspace={() => setModal("bridge")}
-            openFile={(path) => openFile(path, true)} showOutput={() => { setPanel("output"); setPanelOpen(true); }}
+            openFile={(path) => openFile(path, true)} showOutput={showOutput}
             selected={editor?.kind === "git" ? editor.selection : undefined}
             openDiff={(selection) => openDocument({ key: JSON.stringify(["git", selection]), kind: "git", selection,
               label: `${selection.path.split("/").at(-1)} (${selection.staged ? "Staged" : "Diff"})` })} />
@@ -496,7 +630,7 @@ function App() {
           onClick={() => setPanelOpen(false)}><Icon name="close" /></button>
       </div>
       <div className="panel-body">
-        {panel === "pending" && <PendingChanges status={status} busy={busy} reload={reload} openFile={openFile} />}
+        {panel === "pending" && <PendingChanges fileInput={fileInput} status={status} busy={busy} reload={reload} openFile={openFile} />}
         {panel === "overlay" && <Overlay revision={revision} live={live} />}
         {(panel === "output" || panel === "problems") && <BridgeOutput output={panel === "output" ? output : output.filter(({ error }) => error)}
           empty={panel === "output" ? "Waiting for Bridge events." : "No problems reported."} />}
@@ -526,15 +660,7 @@ function App() {
     {modal === "freeze" && <ActionDialog close={() => setModal(undefined)} submit={submitModal} />}
     {modal === "bridge" && <WorkspaceDialog close={() => setModal(undefined)}
       onCommand={() => { setPanel("output"); setPanelOpen(true); }}
-      onSave={(next) => {
-        setSnapshots([]);
-        setStatus(next);
-        setStatusError("");
-        setRevision((value) => value + 1);
-        setWorkspaceRevision((value) => value + 1);
-        setDocuments((tabs) => tabs.filter(({ kind }) => kind !== "git"));
-        if (editor?.kind === "git") setDocumentKey(undefined);
-      }}
+      onSave={refreshWorkspace}
       onConnect={(next) => {
         setStatus(next);
         log(describeEvent({ type: "status", payload: next }));
@@ -559,7 +685,8 @@ function EditorTab({ id, icon, label, title, active, focus, close }: {
   </div>;
 }
 
-function PendingChanges({ status, busy, reload, openFile }: {
+function PendingChanges({ status, busy, reload, openFile, fileInput }: {
+  fileInput: React.RefObject<HTMLInputElement | null>;
   openFile: (path: string) => Promise<void>;
   status?: InspectorStatus; busy: boolean; reload: (scope: "CLIENT_ASSETS" | "SERVER_DATA") => Promise<void>;
 }) {
@@ -571,7 +698,7 @@ function PendingChanges({ status, busy, reload, openFile }: {
       event.preventDefault();
       void openFile(path.trim());
     }}>
-      <input aria-label="Workspace file path" placeholder="Relative file path" value={path} onChange={(event) => setPath(event.target.value)} />
+      <input ref={fileInput} aria-label="Workspace file path" placeholder="Relative file path" value={path} onChange={(event) => setPath(event.target.value)} />
       <button disabled={!path.trim()}>Open File</button>
     </form>
     {!changes.length && <p className="pane-message">No pending changes.</p>}
