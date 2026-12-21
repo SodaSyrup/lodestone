@@ -326,7 +326,15 @@ async function post(request: Request, path: string) {
     if (path === "/api/pakku/project-side") return Response.json(updatePakkuProjectSide(workspace.packPath, body));
 
     const summary = updatePakkuMetadata(workspace.packPath, body);
-    if (store.activeId.startsWith("workspace-")) store.setActiveVersionLabel(summary.version ?? "working");
+    if (store.activeId.startsWith("workspace-")) {
+      store.updateActiveMetadata({
+        ...(Object.hasOwn(body, "version") && { versionLabel: summary.version ?? "working" }),
+        ...(summary.hasLockfile && Object.hasOwn(body, "mcVersions") && {
+          minecraftVersion: summary.minecraftVersion ?? "unknown",
+        }),
+        ...(summary.hasLockfile && Object.hasOwn(body, "loaders") && { loader: summary.loader ?? null }),
+      });
+    }
     publish();
     return Response.json(summary);
   }

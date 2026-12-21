@@ -108,12 +108,12 @@ export class RegistryStore {
     return true;
   }
 
-  setActiveVersionLabel(versionLabel: string) {
+  updateActiveMetadata(metadata: Partial<Pick<SnapshotMetadata, "versionLabel" | "minecraftVersion" | "loader">>) {
     const header = this.header();
     if (!header || header.metadata.frozen) return;
-    header.metadata.versionLabel = versionLabel;
-    this.db.query("UPDATE snapshots SET version_label = ?, json = ? WHERE id = ?")
-      .run(versionLabel, JSON.stringify(header), header.metadata.id);
+    Object.assign(header.metadata, metadata);
+    this.db.query("UPDATE snapshots SET version_label = ?, loader = ?, json = ? WHERE id = ?")
+      .run(header.metadata.versionLabel ?? null, header.metadata.loader, JSON.stringify(header), header.metadata.id);
   }
 
   save(snapshot: Snapshot, activate = false) {

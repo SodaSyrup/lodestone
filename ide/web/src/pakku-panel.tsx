@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { CliActionResult, PakkuSummary } from "@lodestone/protocol";
+import type { CliActionResult, PakkuLoader, PakkuSummary } from "@lodestone/protocol";
 import { postJson } from "./api";
 import { getJson } from "./compare";
 
@@ -9,6 +9,16 @@ const sides = ["BOTH", "CLIENT", "SERVER"];
 const types = ["MOD", "RESOURCEPACK", "SHADERPACK"];
 const projectTypes: Record<string, string> = { RESOURCE_PACK: "RESOURCEPACK", SHADER: "SHADERPACK", SHADER_PACK: "SHADERPACK" };
 const metadataFields = [["name", "Pack Name"], ["version", "Version"], ["author", "Author"]] as const;
+const packFields = [...metadataFields, ["description", "Description"]] as const;;
+const publishFields = [
+  ["modrinth", "Modrinth ID"], ["curseforge", "CurseForge ID"],
+  ["changelog", "Changelog Path"], ["metadata", "Metadata Path"],
+] as const;
+const releaseTypes = ["release", "beta", "alpha"];
+const targets = { multiplatform: "Multiplatform", modrinth: "Modrinth", curseforge: "CurseForge" };
+export const pakkuLoaderLabels: Record<PakkuLoader, string> = {
+  neoforge: "NeoForge", fabric: "Fabric", forge: "Forge", quilt: "Quilt",
+};
 const sourceNames: Record<string, string> = { modrinth: "Modrinth", curseforge: "CurseForge" };
 
 function FilterPills({ label, options, selected, select }: {
@@ -93,6 +103,43 @@ function MissingManifest({ openWorkspace }: Pick<PakkuViewProps, "openWorkspace"
   </div>;
 }
 
+function PakkuList({ items, onChange, itemLabel, addLabel }: {
+  items: string[];
+  onChange: (items: string[]) => void;
+  itemLabel: string;
+  addLabel: string;
+}) {
+  const [input, setInput] = useState("");
+  const value = input.trim();
+  const canAdd = !!value && !items.includes(value);
+
+  function add() {
+    if (!canAdd) return;
+    onChange([...items, value]);
+    setInput("");
+  }
+
+  return <>
+    {!!items.length && <ul className="pakku-list">
+      {items.map((item, index) => <li key={JSON.stringify([item, index])}>
+        <code>{item}</code>
+        <button type="button" aria-label={`Remove ${itemLabel.toLowerCase()} ${item}`}
+          onClick={() => onChange(items.filter((_, position) => position !== index))}>×</button>
+      </li>)}
+    </ul>}
+    <div className="prism-actions pakku-input-row">
+      <input aria-label={itemLabel} placeholder={itemLabel} value={input}
+        onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            add();
+          }
+        }} />
+      <button type="button" disabled={!canAdd} onClick={add}>{addLabel}</button>
+    </div>
+  </>;
+}
+
 export function PakkuDialog({ pakku, close, instancePath, openWorkspace, openSidebar }: PakkuViewProps & {
   close: () => void;
   instancePath?: string | null;
@@ -100,82 +147,133 @@ export function PakkuDialog({ pakku, close, instancePath, openWorkspace, openSid
 }) {
   const { summary, setSummary, busy, run, command, setMessage, onPackChange } = pakku;
   const [draftOverrides, setDraftOverrides] = useState<string[]>();
-  const [directory, setDirectory] = useState("");
-  const overrides = draftOverrides ?? summary?.overrides ?? [];
+  const [draftVersions, setDraftVersions] = useState<string[]>();
+  const [draftLoaders, setDraftLoaders] = useState<[string, string][]>();
+  const loaders = draftLoaders ?? Object.entries(summary?.loaders ?? {});
+  const availableLoaders = Object.keys(pakkuLoaderLabels).filter((name) => !loaders.some(([loader]) => loader === name));
   const canSync = summary?.packPath && instancePath && summary.packPath !== instancePath;
-  const canAdd = !!directory.trim() && !overrides.includes(directory.trim());
 
-  function addDirectory() {
-    if (!canAdd) return;
-    setDraftOverrides([...overrides, directory.trim()]);
-    setDirectory("");
+  function changeLoader(index: number, entry: [string, string]) {
+    setDraftLoaders(loaders.map((loader, position) => position === index ? entry : loader));
   }
 
   return <WorkspaceModal className="manager-dialog" title="Pakku" titleId="pakku-title" close={close}>
-    <PakkuStatus {...pakku} />
     {summary && !summary.hasManifest && <MissingManifest openWorkspace={openWorkspace} />}
-    {summary?.hasManifest && <>
-      <form className="pakku-card" onSubmit={(event) => {
-        event.preventDefault();
-        const data = new FormData(event.currentTarget);
-        const fields = Object.fromEntries(metadataFields.flatMap(([key]) => {
-          const value = String(data.get(key)).trim();
-          return value === (summary[key] ?? "") ? [] : [[key, value]];
+    {summary?.hasManifest && <form className="pakku-card pakku-settings" onSubmit={(event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      const fields = Object.fromEntries(packFields.flatMap(([key]) => {
+        const value = String(data.get(key)).trim();
+        return value === (summary[key] ?? "") ? [] : [[key, value]];
+      }));
+      const publish = Object.fromEntries([...publishFields.map(([key]) => key), "releaseType" as const].flatMap((key) => {
+        const value = String(data.get(key)).trim();
+        return value === String(summary.publish?.[key] ?? "") ? [] : [[key, value]];
+      }));
+      const target = data.get("target");
+      void run(async () => {
+        setSummary(await postJson<PakkuSummary>("/api/pakku/metadata", {
+          ...fields, ...(draftOverrides && { overrides: draftOverrides }),
+          ...(Object.keys(publish).length > 0 && { publish }),
+          ...(summary.hasLockfile && {
+            ...(target && target !== summary.target && { target }),
+            ...(draftVersions && { mcVersions: draftVersions }),
+            ...(draftLoaders && { loaders: Object.fromEntries(draftLoaders) }),
+          }),
         }));
-        void run(async () => {
-          setSummary(await postJson<PakkuSummary>("/api/pakku/metadata", {
-            ...fields, ...(draftOverrides && { overrides: draftOverrides }),
-          }));
-          setDraftOverrides(undefined);
-          setMessage("Saved pakku.json.");
-          onPackChange();
-        });
-      }}>
-        <fieldset className="pakku-metadata prism-actions" disabled={busy}>
+        setDraftOverrides(undefined);
+        setDraftVersions(undefined);
+        setDraftLoaders(undefined);
+        setMessage("Pakku settings saved.");
+        onPackChange();
+      });
+    }}>
+      <fieldset disabled={busy}>
+        <legend>Pack Info</legend>
+        <div className="prism-actions pakku-fields">
           {metadataFields.map(([key, label]) => <label key={JSON.stringify([key, summary[key]])}>{label}
             <input name={key} defaultValue={summary[key] ?? ""} />
           </label>)}
-        </fieldset>
-        <div className="prism-actions pakku-badges">
-          <span className="change-badge">MC Versions {summary.mcVersions?.join(", ") || "Unknown"}</span>
-          <span className="change-badge">Loaders {Object.entries(summary.loaders ?? {}).map(([name, version]) => name + " " + version).join(", ") || "Unknown"}</span>
-          <span className="change-badge">Target {summary.target ?? "Unknown"}</span>
-          <span className="change-badge">{summary.hasLockfile ? "Lockfile present" : "No lockfile"}</span>
         </div>
-        <fieldset className="pakku-overrides" disabled={busy}>
-          <legend>Directory Overrides</legend>
-          {overrides.length ? <ul>
-            {overrides.map((path, index) => <li key={JSON.stringify([path, index])}>
-              <code>{path}</code>
-              <button type="button" aria-label={`Remove override ${path}`}
-                onClick={() => setDraftOverrides(overrides.filter((_, position) => position !== index))}>Remove</button>
-            </li>)}
-          </ul> : <p>No override directories.</p>}
-          <div className="prism-actions">
-            <input aria-label="Override directory path" placeholder="Relative directory path" value={directory}
-              onChange={(event) => setDirectory(event.target.value)} onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  addDirectory();
-                }
-              }} />
-            <button type="button" disabled={!canAdd} onClick={addDirectory}>Add Directory</button>
-            {canSync && <button type="button" onClick={() => void run(async () => {
-              const result = await postJson<{ copied: number }>("/api/workspace/sync-overrides", {});
-              setMessage(`Copied ${result.copied} override files.`);
-              onPackChange();
-            })}>Sync Overrides to Instance</button>}
-          </div>
-        </fieldset>
-        <button className="primary-button" disabled={busy}>Save pakku.json</button>
-      </form>
-      <div className="pakku-card prism-actions">
+        <label>Description
+          <textarea key={summary.description} name="description" rows={3} defaultValue={summary.description ?? ""} />
+        </label>
+      </fieldset>
+      {!summary.hasLockfile && <p>Minecraft settings require pakku-lock.json.</p>}
+      <fieldset disabled={busy || !summary.hasLockfile}>
+        <legend>Minecraft &amp; Loaders</legend>
+        <label>Target Platform
+          <select key={summary.target} name="target" defaultValue={summary.target ?? ""}>
+            <option value="" disabled>Select a platform</option>
+            {Object.entries(targets).map(([target, label]) => <option key={target} value={target}>{label}</option>)}
+          </select>
+        </label>
+        <div role="group" aria-label="Minecraft Versions" className="pakku-field-group">
+          <span>Minecraft Versions</span>
+          <PakkuList items={draftVersions ?? summary.mcVersions ?? []} onChange={setDraftVersions}
+            itemLabel="Minecraft version" addLabel="Add Version" />
+        </div>
+        <div role="group" aria-label="Mod Loaders" className="pakku-field-group">
+          <span>Mod Loaders</span>
+          {loaders.map(([name, version], index) => <div key={name} className="prism-actions pakku-input-row">
+            <select aria-label={`Loader ${index + 1}`} value={name}
+              onChange={(event) => changeLoader(index, [event.target.value, version])}>
+              <option value={name}>{pakkuLoaderLabels[name as PakkuLoader] ?? name}</option>
+              {availableLoaders.map((loader) => <option key={loader} value={loader}>{pakkuLoaderLabels[loader as PakkuLoader]}</option>)}
+            </select>
+            <input aria-label={`Version for ${name}`} placeholder="Loader version" required value={version}
+              onChange={(event) => changeLoader(index, [name, event.target.value])} />
+            <button type="button" aria-label={`Remove loader ${name}`}
+              onClick={() => setDraftLoaders(loaders.filter((_, position) => position !== index))}>Remove</button>
+          </div>)}
+          <div><button type="button" disabled={!availableLoaders.length}
+            onClick={() => setDraftLoaders([...loaders, [availableLoaders[0], ""]])}>Add Loader</button></div>
+        </div>
+      </fieldset>
+      <fieldset disabled={busy}>
+        <legend>Directory Overrides</legend>
+        {summary.detectedOverrideDirs?.length ? <div className="pakku-field-group">
+          <span>Detected folders</span>
+          <ul className="pakku-list">
+            {summary.detectedOverrideDirs.map((path) => <li key={path}><code>{path}/</code></li>)}
+          </ul>
+        </div> : <p>No override folders detected.</p>}
+        <div className="pakku-field-group">
+          <span>Override paths in pakku.json</span>
+          <PakkuList items={draftOverrides ?? summary.overrides ?? []} onChange={setDraftOverrides}
+            itemLabel="Relative directory path" addLabel="Add Directory" />
+        </div>
+      </fieldset>
+      <fieldset disabled={busy}>
+        <legend>Publish Settings (pakku.json)</legend>
+        <div className="prism-actions pakku-fields">
+          {publishFields.map(([key, label]) => <label key={JSON.stringify([key, summary.publish?.[key]])}>{label}
+            <input name={key} defaultValue={summary.publish?.[key] ?? ""} />
+          </label>)}
+          <label>Release Type
+            <select key={summary.publish?.releaseType} name="releaseType" defaultValue={summary.publish?.releaseType ?? ""}>
+              <option value="">Default</option>
+              {releaseTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+            </select>
+          </label>
+        </div>
+      </fieldset>
+      <div><button className="primary-button" disabled={busy}>Save Pakku Settings</button></div>
+    </form>}
+    <PakkuStatus {...pakku} />
+    <div className="pakku-card prism-actions">
+      {summary?.hasManifest && <>
         <button disabled={busy} onClick={() => void run(() => command("fetch", ["--shelve"], "Fetch complete."))}>Fetch</button>
         <button disabled={busy} onClick={() => void run(() => command("update", ["--all"], "Update complete."))}>Update All</button>
         <button disabled={busy} onClick={() => void run(() => command("export", [], "Export complete."))}>Export</button>
-      </div>
-    </>}
-    <div><button onClick={openSidebar}>Open Pakku Sidebar</button></div>
+        <button disabled={busy || !canSync} onClick={() => void run(async () => {
+          const result = await postJson<{ copied: number }>("/api/workspace/sync-overrides", {});
+          setMessage(`Copied ${result.copied} override files.`);
+          onPackChange();
+        })}>Sync Overrides</button>
+      </>}
+      <button onClick={openSidebar}>Open Pakku Sidebar</button>
+    </div>
   </WorkspaceModal>;
 }
 

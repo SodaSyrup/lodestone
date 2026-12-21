@@ -1,9 +1,26 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import type { Loader, PakkuProject, PakkuSummary, WorkspaceConfig } from "@lodestone/protocol";
+import type { PakkuLoader, PakkuProject, PakkuSummary, WorkspaceConfig } from "@lodestone/protocol";
 import { object, readJson, string, writeJson } from "./local-json";
 
 const platforms = ["modrinth", "curseforge"];
+const targets = ["multiplatform", ...platforms];
+const loaderNames = ["neoforge", "fabric", "forge", "quilt"] as const;
+const clientOverrideDirs = ["overrides", ".pakku/overrides", ".pakku/client-overrides"];
+const overrideDirs = [...clientOverrideDirs, ".pakku/server-overrides"];
+
+function isReleaseType(value: unknown) {
+  return value === "release" || value === "beta" || value === "alpha";
+}
+
+function isDirectory(path: string) {
+  return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+}
+
+function detectedOverrides(packPath: string, directories: string[]) {
+  const hasPakkuDir = isDirectory(join(packPath, ".pakku"));
+  return directories.filter((path) => (path === "overrides" || hasPakkuDir) && isDirectory(join(packPath, path)));
+}
 
 function platformValue(value: unknown) {
   return string(value) ?? platforms.map((platform) => string(object(value)[platform])).find(Boolean);
@@ -23,7 +40,7 @@ function readPackFile(path: string) {
 }
 
 type PakkuPack = PakkuSummary & {
-  loader: Loader | null;
+  loader: PakkuLoader | null;
   jarProjects: Map<string, string>;
   aliases: Map<string, string>;
 };
@@ -41,11 +58,11 @@ export function readPakkuPack(packPath: string | null): PakkuPack {
   const locked = readPackFile(lock);
   const hasManifest = existsSync(manifest);
   const hasLockfile = existsSync(lock);
-  const minecraftVersions = list(config.mc_versions ?? locked.mc_versions).flatMap((value) => string(value) ?? []);
-  const loaders = Object.fromEntries(Object.entries({ ...object(locked.loaders), ...object(config.loaders) })
+  const minecraftVersions = list(locked.mc_versions ?? config.mc_versions).flatMap((value) => string(value) ?? []);
+  const loaders = Object.fromEntries(Object.entries(object(locked.loaders ?? config.loaders))
     .flatMap(([key, value]) => typeof value === "string" ? [[key, value]] : []));
   const projectOverrides = object(config.projects);
-  const loader = loaders.neoforge ? "neoforge" : loaders.fabric ? "fabric" : null;
+  const loader = loaderNames.find((name) => loaders[name]) ?? null;
   const projects = list(locked.projects).map(object);
   const platformIds = new Map<string, string>();
   const lockIds = new Map<string, string>();
@@ -100,19 +117,22 @@ export function readPakkuPack(packPath: string | null): PakkuPack {
     const project = object(settings);
     details.push({ id, type: string(project.type)?.toUpperCase(), side: string(project.side)?.toLowerCase() });
   }
-  const overrideRoot = join(packPath, "overrides");
-  const overrides = Array.isArray(config.overrides)
-    ? config.overrides.flatMap((value) => string(value) ?? [])
-    : lstatSync(overrideRoot, { throwIfNoEntry: false })?.isDirectory()
-      ? readdirSync(overrideRoot, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()
-      : [];
-  return { detected: hasManifest || hasLockfile, hasManifest, hasLockfile, packPath, overrides,
+  const publish = object(config.publish);
+  return { detected: hasManifest || hasLockfile, hasManifest, hasLockfile, packPath,
+    overrides: list(config.overrides).flatMap((value) => string(value) ?? []),
+    detectedOverrideDirs: detectedOverrides(packPath, overrideDirs),
     projectCount: details.length, projects: details, mods: details.filter(({ type }) => type === "MOD"),
-    target: string(config.target) ?? string(locked.target), mcVersions: minecraftVersions, loaders,
+    target: string(locked.target) ?? string(config.target), mcVersions: minecraftVersions, loaders,
     overrideDirs: ["overrides", "client_overrides", "server_overrides"]
       .flatMap((key) => list(config[key]).flatMap((value) => string(value) ?? [])),
     name: string(config.name), version: string(config.version), author: string(config.author),
+    description: typeof config.description === "string" ? config.description : undefined,
+    publish: config.publish === publish ? {
+      modrinth: string(publish.modrinth),
+      curseforge: typeof publish.curseforge === "number" ? publish.curseforge : string(publish.curseforge),
+      releaseType: isReleaseType(publish.release_type) ? publish.release_type : undefined,
+      changelog: string(publish.changelog), metadata: string(publish.metadata),
+    } : undefined,
     minecraftVersion: minecraftVersions[0], loader, jarProjects, aliases };
 }
 
@@ -144,7 +164,7 @@ function readManifest(packPath: string | null) {
 
 export function updatePakkuMetadata(packPath: string | null, body: Record<string, unknown>) {
   const { path, config } = readManifest(packPath);
-  let changed = false;
+  const original = { ...config };
   for (const key of ["name", "version", "author"]) {
     if (!Object.hasOwn(body, key)) continue;
     const value = body[key];
@@ -152,10 +172,13 @@ export function updatePakkuMetadata(packPath: string | null, body: Record<string
       throw new Error("Enter valid pack metadata.");
     }
     const next = value.trim();
-    if (config[key] !== next) {
-      config[key] = next;
-      changed = true;
+    config[key] = next;
+  }
+  if (Object.hasOwn(body, "description")) {
+    if (typeof body.description !== "string" || body.description.includes("\0")) {
+      throw new Error("Enter a valid description.");
     }
+    config.description = body.description.trim();
   }
   if (Object.hasOwn(body, "overrides")) {
     const { overrides } = body;
@@ -169,10 +192,79 @@ export function updatePakkuMetadata(packPath: string | null, body: Record<string
       }
       return directory;
     });
-    changed = true;
   }
+  if (Object.hasOwn(body, "publish")) updatePublishConfig(config, body.publish);
+
+  const lockPath = join(dirname(path), "pakku-lock.json");
+  const lockFile = lstatSync(lockPath, { throwIfNoEntry: false });
+  const updatesLock = ["target", "mcVersions", "loaders"].some((key) => Object.hasOwn(body, key));
+  let lock: Record<string, unknown> | undefined;
+  if (updatesLock && lockFile) {
+    if (!lockFile.isFile()) throw new Error("pakku-lock.json must be a regular file.");
+    const saved = readJson(lockPath);
+    lock = object(saved);
+    if (lock !== saved) throw new Error("pakku-lock.json must contain a JSON object.");
+    if (Object.hasOwn(body, "target")) {
+      if (typeof body.target !== "string" || !targets.includes(body.target.trim())) {
+        throw new Error("Select a valid target platform.");
+      }
+      lock.target = body.target.trim();
+    }
+    if (Object.hasOwn(body, "mcVersions")) {
+      if (!Array.isArray(body.mcVersions)) throw new Error("Enter a list of Minecraft versions.");
+      lock.mc_versions = body.mcVersions.map((value) => requiredVersion(value, "Minecraft"));
+    }
+    if (Object.hasOwn(body, "loaders")) {
+      const loaders = object(body.loaders);
+      if (loaders !== body.loaders) throw new Error("Enter loader names and versions.");
+      lock.loaders = Object.fromEntries(Object.entries(loaders).map(([name, version]) => [
+        requiredVersion(name, "loader name"), requiredVersion(version, "loader"),
+      ]));
+    }
+  }
+
+  const changed = JSON.stringify(config) !== JSON.stringify(original);
   if (changed) writeJson(path, config);
+  try {
+    if (lock) writeJson(lockPath, lock);
+  } catch (error) {
+    if (changed) writeJson(path, original);
+    throw error;
+  }
   return pakkuSummary(packPath);
+}
+
+function requiredVersion(value: unknown, label: string) {
+  const next = string(value);
+  if (!next || /[\x00-\x1f]/.test(next)) throw new Error(`Enter a valid ${label} value.`);
+  return next;
+}
+
+function updatePublishConfig(config: Record<string, unknown>, value: unknown) {
+  const fields = object(value);
+  if (fields !== value) throw new Error("Enter valid publish settings.");
+  const publish = { ...object(config.publish) };
+  for (const [field, key] of [
+    ["modrinth", "modrinth"], ["curseforge", "curseforge"], ["releaseType", "release_type"],
+    ["changelog", "changelog"], ["metadata", "metadata"],
+  ]) {
+    if (!Object.hasOwn(fields, field)) continue;
+    const raw = fields[field];
+    const input = field === "curseforge" && typeof raw === "number" && Number.isFinite(raw) ? String(raw) : raw;
+    if (typeof input !== "string" || /[\x00-\x1f]/.test(input)) {
+      throw new Error(`Enter a valid publish value for ${field}.`);
+    }
+    const next = input.trim();
+    if (!next) {
+      delete publish[key];
+    } else {
+      if (field === "releaseType" && !isReleaseType(next)) throw new Error("Select a valid release type.");
+      publish[key] = field === "curseforge" && /^\d+$/.test(next) && Number.isSafeInteger(Number(next))
+        ? Number(next) : next;
+    }
+  }
+  if (Object.keys(publish).length) config.publish = publish;
+  else delete config.publish;
 }
 
 export function updatePakkuProjectSide(packPath: string | null, { id, side }: Record<string, unknown>) {
@@ -224,16 +316,18 @@ function contains(parent: string, child: string) {
 export function syncOverrides({ packPath, instancePath }: WorkspaceConfig) {
   if (!packPath || !instancePath) throw new Error("Set both workspace paths first.");
   const pack = realpathSync(packPath);
-  const source = join(pack, "overrides");
+  const sources = detectedOverrides(pack, clientOverrideDirs).map((path) => join(pack, path));
   const target = realpathSync(instancePath);
-  if (pack === target || contains(source, target) || contains(target, source)) {
+  if (pack === target || sources.some((source) => contains(source, target) || contains(target, source))) {
     throw new Error("Use separate pack and instance folders outside the overrides folder.");
   }
-  const files: [string, string][] = [];
+  const files = new Map<string, string>();
+  const folders = new Set<string>();
   function scan(from: string, to: string) {
     if (!lstatSync(from).isDirectory()) throw new Error("Overrides must be a regular folder.");
     const existingFolder = lstatSync(to, { throwIfNoEntry: false });
-    if (existingFolder && !existingFolder.isDirectory()) throw new Error("An override folder conflicts with an instance entry.");
+    if (files.has(to) || (existingFolder && !existingFolder.isDirectory())) throw new Error("An override folder conflicts with an instance entry.");
+    folders.add(to);
     for (const entry of readdirSync(from, { withFileTypes: true })) {
       if (/^(\.lodestone|\.git)$/i.test(entry.name)) continue;
       const input = join(from, entry.name);
@@ -241,17 +335,17 @@ export function syncOverrides({ packPath, instancePath }: WorkspaceConfig) {
       if (entry.isDirectory()) scan(input, output);
       else if (entry.isFile()) {
         const existing = lstatSync(output, { throwIfNoEntry: false });
-        if (existing && (!existing.isFile() || existing.nlink > 1)) {
+        if (folders.has(output) || (existing && (!existing.isFile() || existing.nlink > 1))) {
           throw new Error("An override file conflicts with an instance entry.");
         }
-        files.push([input, output]);
+        files.set(output, input);
       }
     }
   }
-  scan(source, target);
-  for (const [from, to] of files) {
+  for (const source of sources) scan(source, target);
+  for (const [to, from] of files) {
     mkdirSync(dirname(to), { recursive: true });
     copyFileSync(from, to);
   }
-  return { copied: files.length };
+  return { copied: files.size };
 }

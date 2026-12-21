@@ -15,7 +15,7 @@ import { MenuBar, type Menu } from "./menubar";
 import { RunToolbar } from "./run-config";
 import { WorkspaceDialog } from "./workspace";
 import { PrismDialog } from "./prism-panel";
-import { PakkuDialog, PakkuSidebar, usePakku } from "./pakku-panel";
+import { PakkuDialog, PakkuSidebar, pakkuLoaderLabels, usePakku } from "./pakku-panel";
 import { WorkspaceFile } from "./workspace-file";
 import { Overlay } from "./overlay";
 import { BlockstateEditor } from "./blockstate-editor";
@@ -646,7 +646,7 @@ function App() {
     <footer className="status-bar">
       <span className="connection"><span className={`status-dot ${live ? "live" : ""}`} />{connection}</span>
       {status && <><span>{version}</span><span>MC {status.snapshot.minecraftVersion}
-        {status.snapshot.loader && ` · ${status.snapshot.loader === "neoforge" ? "NeoForge" : "Fabric"}`}</span></>}
+        {status.snapshot.loader && ` · ${pakkuLoaderLabels[status.snapshot.loader]}`}</span></>}
       {git.status?.isRepo && <button className="git-status-button" onClick={() => showSidebar("git")}
         title={git.status.upstream ? `Source Control · ${git.status.upstream}` : "Source Control"}>
         <Icon name="git" />{git.status.branch ?? "Detached HEAD"}

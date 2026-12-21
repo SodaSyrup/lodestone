@@ -775,14 +775,19 @@ dialog form, dialog label { display: grid; gap: 8px; }
   background: var(--panel);
   padding: 10px;
 }
-.pakku-metadata { align-items: end; border: 0; margin: 0; padding: 0; min-width: 0; }
-.pakku-metadata label { display: grid; gap: 4px; flex: 1 1 120px; min-width: 0; }
-.pakku-metadata input, .pakku-add input { min-width: 0; }
-.pakku-badges { margin-top: 8px; }
-.pakku-overrides { margin: 12px 0; min-width: 0; border: 1px solid var(--line); }
-.pakku-overrides ul { display: grid; gap: 4px; padding: 0; margin: 0 0 8px; list-style: none; }
-.pakku-overrides li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.pakku-overrides code { overflow-wrap: anywhere; }
+.pakku-settings, .pakku-settings fieldset, .pakku-field-group { display: grid; gap: 8px; }
+.pakku-settings fieldset { margin: 0; min-width: 0; border: 1px solid var(--line); }
+.pakku-settings legend { padding-inline: 4px; font-weight: 600; }
+.pakku-settings label { display: grid; gap: 4px; min-width: 0; }
+.pakku-settings p { margin: 0; }
+.pakku-fields { align-items: end; }
+.pakku-fields label { flex: 1 1 180px; }
+.pakku-settings :is(input, select, textarea), .pakku-add input { min-width: 0; }
+.pakku-settings textarea { resize: vertical; }
+.pakku-input-row input { flex: 1 1 120px; }
+.pakku-list { display: flex; flex-wrap: wrap; gap: 4px; padding: 0; margin: 0; list-style: none; }
+.pakku-list li { display: flex; align-items: center; gap: 4px; padding: 2px 6px; border: 1px solid var(--line); }
+.pakku-list code { overflow-wrap: anywhere; }
 .pakku-controls > p { margin: 0; }
 .pakku-controls .pakku-add { flex-wrap: nowrap; }
 .pakku-controls .pakku-add input { width: auto; flex: 1; }

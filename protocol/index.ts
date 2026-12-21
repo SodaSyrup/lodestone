@@ -8,6 +8,7 @@ export const RELOAD_SCOPES = [
 ] as const;
 export type ReloadScope = (typeof RELOAD_SCOPES)[number];
 export type Loader = "fabric" | "neoforge";
+export type PakkuLoader = Loader | "forge" | "quilt";
 
 export interface BridgeConnection {
   port: number;
@@ -22,7 +23,7 @@ export interface SnapshotMetadata {
   protocolVersion: typeof PROTOCOL_VERSION;
   capturedAt: string;
   minecraftVersion: string;
-  loader: Loader | null;
+  loader: PakkuLoader | null;
   versionLabel?: string;
   frozen?: boolean;
   parentSnapshotId?: string | null;
@@ -353,6 +354,14 @@ export interface PakkuProject {
   curseforgeSlug?: string;
 }
 
+export interface PakkuPublishConfig {
+  modrinth?: string;
+  curseforge?: string | number;
+  releaseType?: "release" | "beta" | "alpha";
+  changelog?: string;
+  metadata?: string;
+}
+
 export interface PakkuSummary {
   detected: boolean;
   packPath: string | null;
@@ -360,6 +369,8 @@ export interface PakkuSummary {
   name?: string;
   version?: string;
   author?: string;
+  description?: string;
+  publish?: PakkuPublishConfig;
   target?: string;
   mcVersions?: string[];
   loaders?: Record<string, string>;
@@ -367,8 +378,9 @@ export interface PakkuSummary {
   hasLockfile: boolean;
   overrides?: string[];
   overrideDirs?: string[];
+  detectedOverrideDirs?: string[];
   minecraftVersion?: string;
-  loader?: Loader | null;
+  loader?: PakkuLoader | null;
   projects: PakkuProject[];
   mods: PakkuProject[];
 }
