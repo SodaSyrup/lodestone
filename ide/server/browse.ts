@@ -1,12 +1,14 @@
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
-import { resolve, sep } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 
 function startDirectory(path: unknown) {
   if (typeof path === "string" && path.trim() && !path.includes("\0")) {
     try {
       const directory = resolve(path);
-      if (statSync(directory).isDirectory()) return directory;
+      const stats = statSync(directory);
+      if (stats.isDirectory()) return directory;
+      if (stats.isFile()) return dirname(directory);
     } catch {}
   }
   return homedir();
@@ -19,8 +21,10 @@ on run argv
   try
     if item 3 of argv is "directory" then
       set selection to choose folder with prompt dialogTitle default location startFolder
-    else
+    else if item 3 of argv is "jar" then
       set selection to choose file with prompt dialogTitle default location startFolder of type {"jar"}
+    else
+      set selection to choose file with prompt dialogTitle default location startFolder
     end if
     return POSIX path of selection
   on error number -128
@@ -45,7 +49,9 @@ try {
     $dialog = [System.Windows.Forms.OpenFileDialog]::new()
     $dialog.Title = $env:LODESTONE_BROWSE_TITLE
     $dialog.InitialDirectory = $env:LODESTONE_BROWSE_START
-    $dialog.Filter = 'JAR files (*.jar)|*.jar'
+    if ($env:LODESTONE_BROWSE_KIND -eq 'jar') {
+      $dialog.Filter = 'JAR files (*.jar)|*.jar'
+    }
     if ($dialog.ShowDialog() -ne 'OK') { exit 1 }
     [Console]::WriteLine($dialog.FileName)
   }
@@ -57,14 +63,14 @@ try {
 
 export async function browsePath(body: Record<string, unknown>) {
   const { kind } = body;
-  if (kind !== "directory" && kind !== "jar") {
-    return Response.json({ error: 'Picker kind must be "directory" or "jar".' }, { status: 400 });
+  if (kind !== "directory" && kind !== "jar" && kind !== "file") {
+    return Response.json({ error: 'Picker kind must be "directory", "jar", or "file".' }, { status: 400 });
   }
 
   const startDir = startDirectory(body.startPath);
   const title = typeof body.title === "string" && !body.title.includes("\0") && body.title.trim()
     ? body.title.trim()
-    : kind === "directory" ? "Select a directory" : "Select a client JAR";
+    : kind === "directory" ? "Select a directory" : kind === "jar" ? "Select a client JAR" : "Select a file";
 
   let cmd: string[] | undefined;
   let env: typeof process.env | undefined;
@@ -74,11 +80,11 @@ export async function browsePath(body: Record<string, unknown>) {
     if (kdialog) {
       cmd = kind === "directory"
         ? [kdialog, "--getexistingdirectory", startDir, "--title", title]
-        : [kdialog, "--getopenfilename", startDir, "*.jar|JAR files", "--title", title];
+        : [kdialog, "--getopenfilename", startDir, ...(kind === "jar" ? ["*.jar|JAR files"] : []), "--title", title];
     } else if (zenity) {
       const directory = startDir.endsWith(sep) ? startDir : startDir + sep;
-      const selection = kind === "directory" ? "--directory" : "--file-filter=JAR files | *.jar";
-      cmd = [zenity, "--file-selection", selection, `--filename=${directory}`, `--title=${title}`];
+      const selection = kind === "directory" ? ["--directory"] : kind === "jar" ? ["--file-filter=JAR files | *.jar"] : [];
+      cmd = [zenity, "--file-selection", ...selection, `--filename=${directory}`, `--title=${title}`];
     }
   } else if (process.platform === "darwin") {
     const osascript = Bun.which("osascript");

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { postJson } from "./api";
 
 export function BrowseButton({ kind, title, startPath, onSelect, onError }: {
-  kind: "directory" | "jar";
+  kind: "directory" | "jar" | "file";
   title: string;
   startPath: string;
   onSelect: (path: string) => void;

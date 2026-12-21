@@ -44,7 +44,7 @@ export function readPakkuPack(packPath: string | null): PakkuPack {
   const minecraftVersions = list(config.mc_versions ?? locked.mc_versions).flatMap((value) => string(value) ?? []);
   const loaders = Object.fromEntries(Object.entries({ ...object(locked.loaders), ...object(config.loaders) })
     .flatMap(([key, value]) => typeof value === "string" ? [[key, value]] : []));
-  const overrides = object(config.projects);
+  const projectOverrides = object(config.projects);
   const loader = loaders.neoforge ? "neoforge" : loaders.fabric ? "fabric" : null;
   const projects = list(locked.projects).map(object);
   const platformIds = new Map<string, string>();
@@ -70,9 +70,9 @@ export function readPakkuPack(packPath: string | null): PakkuPack {
   const configuredIds = new Set<string>();
   const details: PakkuProject[] = entries.map(({ id, project, files }) => {
     const keys = projectKeys(id, project);
-    const configured = keys.filter((key) => Object.hasOwn(overrides, key));
+    const configured = keys.filter((key) => Object.hasOwn(projectOverrides, key));
     for (const key of configured) configuredIds.add(key);
-    const settings = object(overrides[configured[0]]);
+    const settings = object(projectOverrides[configured[0]]);
     const dependencies = files.flatMap((file) => list(file.required_dependencies).flatMap((raw) => {
       const dependency = object(raw);
       const platform = string(dependency.type) ?? string(file.type);
@@ -95,12 +95,19 @@ export function readPakkuPack(packPath: string | null): PakkuPack {
       source: sources.join(", ") || undefined, version: version || projectId(first?.id),
       dependencies: [...new Set(dependencies)] };
   });
-  for (const [id, settings] of Object.entries(overrides)) {
+  for (const [id, settings] of Object.entries(projectOverrides)) {
     if (configuredIds.has(id)) continue;
     const project = object(settings);
     details.push({ id, type: string(project.type)?.toUpperCase(), side: string(project.side)?.toLowerCase() });
   }
-  return { detected: hasManifest || hasLockfile, hasManifest, hasLockfile, packPath,
+  const overrideRoot = join(packPath, "overrides");
+  const overrides = Array.isArray(config.overrides)
+    ? config.overrides.flatMap((value) => string(value) ?? [])
+    : lstatSync(overrideRoot, { throwIfNoEntry: false })?.isDirectory()
+      ? readdirSync(overrideRoot, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()
+      : [];
+  return { detected: hasManifest || hasLockfile, hasManifest, hasLockfile, packPath, overrides,
     projectCount: details.length, projects: details, mods: details.filter(({ type }) => type === "MOD"),
     target: string(config.target) ?? string(locked.target), mcVersions: minecraftVersions, loaders,
     overrideDirs: ["overrides", "client_overrides", "server_overrides"]
@@ -149,6 +156,20 @@ export function updatePakkuMetadata(packPath: string | null, body: Record<string
       config[key] = next;
       changed = true;
     }
+  }
+  if (Object.hasOwn(body, "overrides")) {
+    const { overrides } = body;
+    if (!Array.isArray(overrides)) throw new Error("Enter a list of override directory paths.");
+    config.overrides = overrides.map((value: unknown) => {
+      const directory = typeof value === "string" ? value.trim() : "";
+      const segments = directory.split(/[\\/]/);
+      if (!directory || /[\x00-\x1f]/.test(directory) || /^(?:[\\/]|[a-z]:)/i.test(directory)
+        || segments.includes("..") || !segments.some((part) => part && part !== ".")) {
+        throw new Error("Enter relative override directory paths without parent segments.");
+      }
+      return directory;
+    });
+    changed = true;
   }
   if (changed) writeJson(path, config);
   return pakkuSummary(packPath);

@@ -8,7 +8,7 @@ import { versionDiff } from "./diff";
 import { isRegistryKind, isSampleSnapshot, RegistryStore } from "./store";
 
 import { dataDir, object, readJson, string, writeJson } from "./local-json";
-import { createPrismInstance, installBridgeToInstance, listPrismInstances, PrismNotFound, updatePrismInstance } from "./prism";
+import { createPrismInstance, installBridgeToInstance, listPrismInstances, PrismNotFound, updatePrismInstance, validGroup } from "./prism";
 import { pakkuSummary, syncOverrides, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
 import { loadNotes, saveNote } from "./pack-meta";
 import { modAudit } from "./audit";
@@ -30,6 +30,7 @@ let workspace: WorkspaceConfig = {
   instancePath: string(Bun.env.LODESTONE_INSTANCE_PATH) ?? string(saved.instancePath) ?? null,
   prismRoot: string(saved.prismRoot) ?? null,
   prismExecutable: string(saved.prismExecutable) ?? null,
+  prismTestGroup: validGroup(saved.prismTestGroup) ? string(saved.prismTestGroup) ?? null : null,
 };
 
 function activeSnapshot() {
@@ -272,6 +273,11 @@ async function post(request: Request, path: string) {
       }
       updated.prismExecutable = string(value) ?? null;
     }
+    if (Object.hasOwn(body, "prismTestGroup")) {
+      const value = body.prismTestGroup;
+      if (value !== null && !validGroup(value)) return failure("Enter a valid Prism group.");
+      updated.prismTestGroup = string(value) ?? null;
+    }
     const scan = ["packPath", "instancePath", "minecraftJarPath"].some((key) => Object.hasOwn(body, key));
     saveWorkspace(updated, scan);
     return Response.json(workspace);
@@ -335,7 +341,9 @@ async function post(request: Request, path: string) {
   }
   if (path === "/api/workspace/sync-overrides") return Response.json(syncOverrides(workspace));
   if (path === "/api/prism/instances") {
-    const instance = await createPrismInstance(workspace.prismRoot, body);
+    const instance = await createPrismInstance(workspace.prismRoot, {
+      group: workspace.prismTestGroup ?? undefined, ...body,
+    });
     if (body.linkAsActive === true) saveWorkspace({ ...workspace, instancePath: instance.instancePath });
     return Response.json(instance, { status: 201 });
   }
@@ -472,7 +480,7 @@ const server = Bun.serve({
       }
       if (url.pathname === "/api/run-configs") return Response.json(loadRunConfigs());
       if (url.pathname === "/api/workspace") return Response.json(workspace);
-      if (url.pathname === "/api/prism/instances") return Response.json(listPrismInstances(workspace.prismRoot));
+      if (url.pathname === "/api/prism/instances") return Response.json(await listPrismInstances(workspace.prismRoot));
       if (url.pathname === "/api/pakku") return Response.json(pakkuSummary(workspace.packPath));
       if (url.pathname === "/api/notes") return Response.json(loadNotes(workspace.packPath));
       if (url.pathname === "/api/mods/audit") return Response.json(modAudit(

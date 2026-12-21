@@ -288,6 +288,7 @@ export interface WorkspaceConfig {
   instancePath: string | null;
   prismRoot: string | null;
   prismExecutable?: string | null;
+  prismTestGroup?: string | null;
 }
 
 export interface PrismInstance {
@@ -308,6 +309,13 @@ export interface PrismInstance {
 export interface PrismGroupSummary {
   name: string | null;
   instances: PrismInstance[];
+}
+
+export interface PrismListResponse {
+  root: string | null;
+  detectedExecutable: string | null;
+  detectedRoot: string | null;
+  groups: PrismGroupSummary[];
 }
 
 export interface CreatePrismInstanceRequest {
@@ -357,6 +365,7 @@ export interface PakkuSummary {
   loaders?: Record<string, string>;
   hasManifest: boolean;
   hasLockfile: boolean;
+  overrides?: string[];
   overrideDirs?: string[];
   minecraftVersion?: string;
   loader?: Loader | null;

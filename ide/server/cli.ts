@@ -1,5 +1,5 @@
 import type { CliActionResult, WorkspaceConfig } from "@lodestone/protocol";
-import { findPrismInstance } from "./prism";
+import { detectPrismExecutable, findPrismInstance, prismFlatpakCommand, prismFlatpakId } from "./prism";
 
 const pakkuActions = {
   add: { command: "add", option: /^(?:-D|--no-deps|--type=(?:mod|resourcepack|datapack|shaderpack))$/, projects: true },
@@ -78,10 +78,9 @@ export async function launchPrism(workspace: WorkspaceConfig, body: Record<strin
   if (instance.id.startsWith("-") || /[\x00-\x1f]/.test(instance.id)) {
     throw new Error("Select a valid Prism instance.");
   }
-  const executable = workspace.prismExecutable ?? Bun.which("prismlauncher");
-  const flatpak = executable ? null : Bun.which("flatpak");
-  const command = executable ? [executable] : flatpak ? [flatpak, "run", "org.prismlauncher.PrismLauncher"] : null;
-  if (!command) throw new Error("Install Prism Launcher or set its executable in Prism Manager.");
+  const executable = workspace.prismExecutable ?? await detectPrismExecutable();
+  if (!executable) throw new Error("Install Prism Launcher or set its executable in Prism Manager.");
+  const command = executable === prismFlatpakCommand ? ["flatpak", "run", prismFlatpakId] : [executable];
   const args = [...command, "--dir", root, "--launch", instance.id];
   const running = start(args, root, output);
   const launched = { ok: true, command: args.join(" "), running: true } as const;

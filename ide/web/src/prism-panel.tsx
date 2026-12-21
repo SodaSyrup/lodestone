@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { CliActionResult, CreatePrismInstanceRequest, InspectorStatus, PrismGroupSummary, PrismInstance, WorkspaceConfig } from "@lodestone/protocol";
+import type { CliActionResult, CreatePrismInstanceRequest, InspectorStatus, PrismInstance, PrismListResponse, WorkspaceConfig } from "@lodestone/protocol";
 import { getJson } from "./compare";
 import { postJson } from "./api";
 import { BrowseButton } from "./browse-button";
 
-type PrismList = { root: string | null; groups: PrismGroupSummary[] };
+import { WorkspaceModal } from "./workspace";
+
+const prismTabs = [["instances", "Instances"], ["create", "Create Test Instance"]] as const;
 const instancesUrl = "/api/prism/instances";
 
 export async function launchPrismInstance(dir: string) {
@@ -27,47 +29,36 @@ function memory(fields: FormData, key: string) {
   return value ? Number(value) : undefined;
 }
 
-function InstanceForm({ instance, group, groups, busy, close, save }: {
+function InstanceForm({ instance, group, busy, close, save }: {
   instance?: PrismInstance;
   group: string | null;
-  groups: PrismGroupSummary[];
   busy: boolean;
   close: () => void;
   save: (fields: FormData, group: string) => void;
 }) {
-  const [groupChoice, setGroupChoice] = useState(group ? ":" + group : "");
-  const nameInput = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    nameInput.current?.focus();
-  }, []);
-
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    save(fields, groupChoice === "new" ? String(fields.get("newGroup")).trim() : groupChoice.slice(1));
+    save(fields, String(fields.get("group")).trim());
   }
 
   return <form className="prism-form" onSubmit={submit}>
     <div className="prism-row">
-      <h3>{instance ? "Configure Instance" : "Create New Instance"}</h3>
-      <button type="button" onClick={close}>Close</button>
+      <h3>{instance ? "Configure Instance" : "Create Test Instance"}</h3>
+      {instance && <button type="button" onClick={close}>Close</button>}
     </div>
     <fieldset disabled={busy}>
       <label>{instance ? "Display Name" : "Name"}
-        <input ref={nameInput} name="name" defaultValue={instance?.name} required maxLength={80} />
+        <input name="name" defaultValue={instance?.name} required maxLength={80} />
       </label>
       {!instance && <>
         <label>Minecraft Version<input name="minecraftVersion" defaultValue="1.21.1" required /></label>
         <label>Loader<select name="loader"><option value="neoforge">NeoForge</option><option value="fabric">Fabric</option></select></label>
         <label>Loader Version<input name="loaderVersion" placeholder="Recommended version" /></label>
       </>}
-      <label>Prism Group<select value={groupChoice} onChange={(event) => setGroupChoice(event.target.value)}>
-        <option value="">Ungrouped</option>
-        {groups.map(({ name }) => name && <option key={name} value={":" + name}>{name}</option>)}
-        <option value="new">New group</option>
-      </select></label>
-      {groupChoice === "new" && <label>New Group Name<input name="newGroup" maxLength={80} required /></label>}
+      <label>Prism Group
+        <input name="group" list="prism-groups" defaultValue={group ?? ""} placeholder="Ungrouped" maxLength={80} />
+      </label>
       <div className="prism-memory">
         <label>Min RAM (MB)<input name="minMemoryMb" type="number" min={1} step={1} defaultValue={instance?.minMemoryMb} /></label>
         <label>Max RAM (MB)<input name="maxMemoryMb" type="number" min={1} step={1} defaultValue={instance?.maxMemoryMb} /></label>
@@ -84,20 +75,21 @@ function InstanceForm({ instance, group, groups, busy, close, save }: {
   </form>;
 }
 
-export function PrismPanel({ active, live, linkedPath, createRequest, refreshRequest, onWorkspaceChange, onCommand }: {
-  active: boolean;
+export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspaceChange, onCommand }: {
+  close: () => void;
   live: boolean;
   linkedPath?: string | null;
-  createRequest: number;
   refreshRequest: number;
   onWorkspaceChange: (status: InspectorStatus) => void;
   onCommand: () => void;
 }) {
-  const [list, setList] = useState<PrismList>();
-  const [settings, setSettings] = useState<{ root: string; executable: string }>();
+  const [list, setList] = useState<PrismListResponse>();
+  const [settings, setSettings] = useState<WorkspaceConfig>();
+  const [testGroup, setTestGroup] = useState<string | null>(null);
+  const [tab, setTab] = useState<(typeof prismTabs)[number][0]>("instances");
+  const tabList = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<string | null>();
-  const [editor, setEditor] = useState<{ mode: "create"; key: number } | { mode: "edit"; id: string }>();
+  const [editor, setEditor] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -105,7 +97,8 @@ export function PrismPanel({ active, live, linkedPath, createRequest, refreshReq
   useEffect(() => {
     const controller = new AbortController();
     void getJson<WorkspaceConfig>("/api/workspace", controller.signal).then((config) => {
-      setSettings({ root: config.prismRoot ?? "", executable: config.prismExecutable ?? "" });
+      setSettings(config);
+      setTestGroup(config.prismTestGroup ?? null);
     }).catch((error: Error) => { if (!controller.signal.aborted) setError(error.message); });
     return () => controller.abort();
   }, []);
@@ -113,18 +106,13 @@ export function PrismPanel({ active, live, linkedPath, createRequest, refreshReq
   useEffect(() => {
     const controller = new AbortController();
     setError("");
-    void getJson<PrismList>(instancesUrl, controller.signal).then((next) => {
+    void getJson<PrismListResponse>(instancesUrl, controller.signal).then((next) => {
       if (controller.signal.aborted) return;
       setList(next);
-      setFilter((group) => next.groups.some(({ name }) => name === group) ? group : undefined);
     })
       .catch((error: Error) => { if (!controller.signal.aborted) setError(error.message); });
     return () => controller.abort();
   }, [refreshRequest]);
-
-  useEffect(() => {
-    if (createRequest) setEditor({ mode: "create", key: createRequest });
-  }, [createRequest]);
 
   async function run(action: () => Promise<void>) {
     setBusy(true);
@@ -140,16 +128,15 @@ export function PrismPanel({ active, live, linkedPath, createRequest, refreshReq
   }
 
   async function refresh() {
-    const next = await getJson<PrismList>(instancesUrl);
+    const next = await getJson<PrismListResponse>(instancesUrl);
     setList(next);
-    setFilter((group) => next.groups.some(({ name }) => name === group) ? group : undefined);
   }
 
   async function saveInstance(fields: FormData, group: string) {
     const draft = { name: String(fields.get("name")), group };
     const minMemoryMb = memory(fields, "minMemoryMb");
     const maxMemoryMb = memory(fields, "maxMemoryMb");
-    if (editor?.mode === "edit" && instance) {
+    if (tab === "instances" && instance) {
       const javaPath = String(fields.get("javaPath"));
       const notes = String(fields.get("notes"));
       await postJson(instancesUrl + "/update", {
@@ -171,7 +158,7 @@ export function PrismPanel({ active, live, linkedPath, createRequest, refreshReq
       const created = await postJson<PrismInstance>(instancesUrl, request);
       if (request.linkAsActive) onWorkspaceChange(await getJson<InspectorStatus>("/api/status"));
       setSearch("");
-      setFilter(undefined);
+      setTab("instances");
       setMessage(`Created ${created.name}.`);
     }
     setEditor(undefined);
@@ -179,103 +166,149 @@ export function PrismPanel({ active, live, linkedPath, createRequest, refreshReq
   }
 
   const groups = list?.groups ?? [];
-  const currentGroup = editor?.mode === "edit" ? groups.find(({ instances }) => instances.some(({ id }) => id === editor.id)) : undefined;
-  const instance = editor?.mode === "edit" ? currentGroup?.instances.find(({ id }) => id === editor.id) : undefined;
+  const currentGroup = groups.find(({ instances }) => instances.some(({ id }) => id === editor));
+  const instance = currentGroup?.instances.find(({ id }) => id === editor);
   const query = search.trim().toLowerCase();
-  const shown = groups.filter(({ name }) => filter === undefined || name === filter)
-    .map(({ name, instances }) => ({ name, instances: instances.filter((item) =>
-      [item.name, item.id, name, item.loader, item.minecraftVersion].some((value) => value?.toLowerCase().includes(query))) }))
-    .filter(({ instances }) => instances.length);
+  const shown = testGroup
+    ? groups.filter(({ name }) => name === testGroup)
+      .map(({ name, instances }) => ({ name, instances: instances.filter((item) =>
+        [item.name, item.id, name, item.loader, item.minecraftVersion].some((value) => value?.toLowerCase().includes(query))) }))
+      .filter(({ instances }) => instances.length)
+    : [];
 
-  return <section className="prism-panel" aria-label="Prism Launcher" hidden={!active}>
+  function changeSetting(key: "prismExecutable" | "prismRoot" | "prismTestGroup", value: string) {
+    setSettings((current) => current && { ...current, [key]: value });
+  }
+
+  return <WorkspaceModal className="manager-dialog" title="Prism Launcher" titleId="prism-title" close={close}>
     <form className="prism-settings" onSubmit={(event) => {
       event.preventDefault();
       if (!settings) return;
       void run(async () => {
         const saved = await postJson<WorkspaceConfig>("/api/workspace", {
-          prismRoot: settings.root || null, prismExecutable: settings.executable || null,
+          prismRoot: settings.prismRoot || null,
+          prismExecutable: settings.prismExecutable || null,
+          prismTestGroup: settings.prismTestGroup || null,
         });
-        setSettings({ root: saved.prismRoot ?? "", executable: saved.prismExecutable ?? "" });
+        setSettings(saved);
+        setTestGroup(saved.prismTestGroup ?? null);
         setEditor(undefined);
         await refresh();
         setMessage("Prism settings saved.");
       });
     }}>
-      <label htmlFor="prism-data-directory">Prism Data Directory</label>
-      <div className="path-input">
-        <input id="prism-data-directory" value={settings?.root ?? ""} placeholder={list?.root ?? "Auto-detect"}
-          disabled={!settings || busy}
-          onChange={(event) => setSettings({ root: event.target.value, executable: settings?.executable ?? "" })} />
-        <BrowseButton kind="directory" title="Prism Data Directory" startPath={settings?.root || list?.root || ""}
-          onSelect={(root) => setSettings((current) => ({ root, executable: current?.executable ?? "" }))} onError={setError} />
-      </div>
-      <label htmlFor="prism-executable">Prism Executable</label>
-      <input id="prism-executable" value={settings?.executable ?? ""} placeholder="Auto-detect (e.g. prismlauncher)"
-        disabled={!settings || busy}
-        onChange={(event) => setSettings({ root: settings?.root ?? "", executable: event.target.value })} />
-      <div className="prism-actions">
-        <button disabled={!settings || busy}>Save Settings</button>
-        <button type="button" disabled={busy} onClick={() => void run(refresh)}>Refresh</button>
-      </div>
+      <h3>Prism Launcher Settings</h3>
+      <fieldset disabled={!settings || busy}>
+        <label htmlFor="prism-executable">Prism Executable</label>
+        <div className="prism-setting">
+          <div className="prism-path-input">
+            <input id="prism-executable" value={settings?.prismExecutable ?? ""}
+              placeholder={list?.detectedExecutable ?? "Prism executable path"}
+              aria-describedby="prism-detected-executable"
+              onChange={(event) => changeSetting("prismExecutable", event.target.value)} />
+            <BrowseButton kind="file" title="Prism Executable" startPath={settings?.prismExecutable || list?.detectedExecutable || ""}
+              onSelect={(path) => changeSetting("prismExecutable", path)} onError={setError} />
+            <button type="button" disabled={!list?.detectedExecutable} onClick={() => {
+              if (list?.detectedExecutable) changeSetting("prismExecutable", list.detectedExecutable);
+            }}>Use Detected</button>
+          </div>
+          <small id="prism-detected-executable">{list && (list.detectedExecutable
+            ? `Auto-detected: ${list.detectedExecutable}` : "No executable detected.")}</small>
+        </div>
+        <label htmlFor="prism-data-directory">Prism Data Directory</label>
+        <div className="prism-setting">
+          <div className="path-input">
+            <input id="prism-data-directory" value={settings?.prismRoot ?? ""}
+              placeholder={list?.detectedRoot ?? "Prism data directory"}
+              aria-describedby="prism-detected-root"
+              onChange={(event) => changeSetting("prismRoot", event.target.value)} />
+            <BrowseButton kind="directory" title="Prism Data Directory" startPath={settings?.prismRoot || list?.detectedRoot || ""}
+              onSelect={(path) => changeSetting("prismRoot", path)} onError={setError} />
+          </div>
+          <small id="prism-detected-root">{list && (list.detectedRoot
+            ? `Auto-detected: ${list.detectedRoot}` : "No data directory detected.")}</small>
+        </div>
+        <label htmlFor="prism-test-group">Test Instance Group</label>
+        <input id="prism-test-group" list="prism-groups" value={settings?.prismTestGroup ?? ""} maxLength={80}
+          placeholder="Lodestone Test" onChange={(event) => changeSetting("prismTestGroup", event.target.value)} />
+        <div className="prism-actions">
+          <button>Save Prism Settings</button>
+          <button type="button" onClick={() => void run(refresh)}>Refresh</button>
+        </div>
+      </fieldset>
     </form>
+    <datalist id="prism-groups">
+      {groups.map(({ name }) => name && <option key={name} value={name} />)}
+    </datalist>
     {error && <p className="pack-error" role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
-    <div className="prism-content">
-      <div className="prism-list">
-        <div className="prism-row">
-          <input type="search" aria-label="Filter Prism instances" placeholder="Search instances" value={search}
-            onChange={(event) => setSearch(event.target.value)} />
-          <button type="button" aria-expanded={editor?.mode === "create"} disabled={busy}
-            onClick={() => setEditor(editor?.mode === "create" ? undefined : { mode: "create", key: 0 })}>Create New Instance</button>
-        </div>
-        {!!groups.length && <div className="pills prism-actions" aria-label="Prism group filters">
-          <button aria-pressed={filter === undefined} onClick={() => setFilter(undefined)}>All groups</button>
-          {groups.map(({ name }) => <button key={name ?? ""} aria-pressed={filter === name}
-            onClick={() => setFilter(name)}>{name ?? "Ungrouped"}</button>)}
-        </div>}
-        {!list && !error && <p role="status">Loading Prism instances…</p>}
-        {list && !shown.length && <p>{list.root ? "No matching Prism instances." : "Set the Prism Data Directory to find instances."}</p>}
-        {shown.map(({ name, instances }) => <section key={name ?? ""} className="prism-group">
-          <h3>{name ?? "Ungrouped"}</h3>
-          {instances.map((item) => {
-            const linked = isLinked(item, list?.root ?? null, linkedPath);
-            return <article className="prism-instance" key={item.id} aria-label={item.name} title={item.instancePath}>
-              <strong>{item.name}</strong>
-              <div className="prism-actions">
-                {item.minecraftVersion && <span className="change-badge">Minecraft {item.minecraftVersion}</span>}
-                {item.loader && <span className="change-badge">{item.loader === "fabric" ? "Fabric" : "NeoForge"} {item.loaderVersion}</span>}
-                <span className="change-badge">{name ?? "Ungrouped"}</span>
-                {linked && <span className="change-badge added">Linked</span>}
-                {linked && live && <span className="change-badge added">Bridge Active</span>}
-                {item.bridgeInstalled && <span className="change-badge">Bridge Installed</span>}
-              </div>
-              <div className="prism-actions">
-                <button disabled={busy || linked} onClick={() => void run(async () => {
-                  await postJson("/api/workspace", { instancePath: item.instancePath });
-                  onWorkspaceChange(await getJson<InspectorStatus>("/api/status"));
-                  setMessage(`Linked ${item.name}.`);
-                })}>Link</button>
-                <button disabled={busy} onClick={() => void run(async () => {
-                  onCommand();
-                  await launchPrismInstance(item.id);
-                  setMessage("Prism launch requested.");
-                })}>Launch</button>
-                <button disabled={busy || !item.loader} onClick={() => void run(async () => {
-                  await installPrismBridge(item.id);
-                  await refresh();
-                  setMessage(`Bridge installed in ${item.name}.`);
-                })}>Install Bridge</button>
-                <button disabled={busy} aria-expanded={instance?.id === item.id}
-                  onClick={() => setEditor({ mode: "edit", id: item.id })}>Configure</button>
-              </div>
-            </article>;
-          })}
-        </section>)}
-      </div>
-      {(editor?.mode === "create" || instance) && <InstanceForm
-        key={editor?.mode === "create" ? `create-${editor.key}` : instance?.id}
-        instance={instance} group={currentGroup?.name ?? null} groups={groups} busy={busy}
-        close={() => setEditor(undefined)} save={(fields, group) => void run(() => saveInstance(fields, group))} />}
+    <div className="manager-tabs" role="tablist" aria-label="Prism instance management" ref={tabList}
+      onKeyDown={(event) => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const next = event.key === "Home" ? "instances" : event.key === "End" ? "create"
+          : tab === "instances" ? "create" : "instances";
+        setTab(next);
+        tabList.current?.querySelector<HTMLButtonElement>(`#prism-tab-${next}`)?.focus();
+      }}>
+      {prismTabs.map(([id, label]) => <button key={id} type="button" id={`prism-tab-${id}`}
+        role="tab" aria-selected={tab === id} aria-controls={`prism-pane-${id}`} tabIndex={tab === id ? 0 : -1}
+        onClick={() => setTab(id)}>{label}</button>)}
     </div>
-  </section>;
+    <div id="prism-pane-instances" role="tabpanel" aria-labelledby="prism-tab-instances" hidden={tab !== "instances"}>
+      <div className="prism-content">
+        <div className="prism-list">
+          <div className="prism-row">
+            <input type="search" aria-label="Filter Prism instances" placeholder="Search instances" value={search}
+              onChange={(event) => setSearch(event.target.value)} />
+          </div>
+          {!list && !error && <p role="status">Loading Prism instances…</p>}
+          {list && !testGroup && <p>Set a Test Instance Group above to view relevant instances.</p>}
+          {list && testGroup && !shown.length && <p>{list.root ? `No instances in group "${testGroup}".` : "Set the Prism Data Directory to find instances."}</p>}
+          {shown.map(({ name, instances }) => <section key={name ?? ""} className="prism-group">
+            <h3>{name ?? "Ungrouped"}</h3>
+            {instances.map((item) => {
+              const linked = isLinked(item, list?.root ?? null, linkedPath);
+              return <article className="prism-instance" key={item.id} aria-label={item.name} title={item.instancePath}>
+                <strong>{item.name}</strong>
+                <div className="prism-actions">
+                  {item.minecraftVersion && <span className="change-badge">Minecraft {item.minecraftVersion}</span>}
+                  {item.loader && <span className="change-badge">{item.loader === "fabric" ? "Fabric" : "NeoForge"} {item.loaderVersion}</span>}
+                  <span className="change-badge">{name ?? "Ungrouped"}</span>
+                  {linked && <span className="change-badge added">Linked</span>}
+                  {linked && live && <span className="change-badge added">Bridge Active</span>}
+                  {item.bridgeInstalled && <span className="change-badge">Bridge Installed</span>}
+                </div>
+                <div className="prism-actions">
+                  <button disabled={busy || linked} onClick={() => void run(async () => {
+                    await postJson("/api/workspace", { instancePath: item.instancePath });
+                    onWorkspaceChange(await getJson<InspectorStatus>("/api/status"));
+                    setMessage(`Linked ${item.name}.`);
+                  })}>Link</button>
+                  <button disabled={busy} onClick={() => void run(async () => {
+                    onCommand();
+                    await launchPrismInstance(item.id);
+                    setMessage("Prism launch requested.");
+                  })}>Launch</button>
+                  <button disabled={busy || !item.loader} onClick={() => void run(async () => {
+                    await installPrismBridge(item.id);
+                    await refresh();
+                    setMessage(`Bridge installed in ${item.name}.`);
+                  })}>Install Bridge</button>
+                  <button disabled={busy} aria-expanded={instance?.id === item.id}
+                    onClick={() => setEditor(item.id)}>Configure</button>
+                </div>
+              </article>;
+            })}
+          </section>)}
+        </div>
+        {instance && <InstanceForm key={instance.id} instance={instance} group={currentGroup?.name ?? null} busy={busy}
+          close={() => setEditor(undefined)} save={(fields, group) => void run(() => saveInstance(fields, group))} />}
+      </div>
+    </div>
+    <div id="prism-pane-create" role="tabpanel" aria-labelledby="prism-tab-create" hidden={tab !== "create"}>
+      {tab === "create" && <InstanceForm key={testGroup} group={testGroup} busy={busy || !settings}
+        close={() => setTab("instances")} save={(fields, group) => void run(() => saveInstance(fields, group))} />}
+    </div>
+  </WorkspaceModal>;
 }

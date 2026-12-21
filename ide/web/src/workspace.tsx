@@ -1,8 +1,37 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AssetSetupStatus, InspectorStatus, WorkspaceConfig } from "@lodestone/protocol";
 import { getJson } from "./compare";
 import { postJson } from "./api";
 import { BrowseButton } from "./browse-button";
+
+export function WorkspaceModal({ title, titleId, className = "", close, children }: {
+  title: string;
+  titleId: string;
+  className?: string;
+  close: () => void;
+  children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const backdropPress = useRef(false);
+
+  useEffect(() => { dialog.current?.showModal(); }, []);
+
+  return <dialog className={className} ref={dialog} onClose={close} aria-labelledby={titleId}
+    onPointerDown={(event) => {
+      const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+      backdropPress.current = event.target === event.currentTarget &&
+        (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom);
+    }}
+    onClick={(event) => {
+      if (backdropPress.current && event.target === event.currentTarget) close();
+    }}>
+    <header className="workspace-modal-header">
+      <h2 id={titleId}>{title}</h2>
+      <button type="button" className="icon-button" aria-label="Close dialog" onClick={close}>×</button>
+    </header>
+    {children}
+  </dialog>;
+}
 
 export function WorkspaceDialog({ close, onConnect, onSave, openPrism, openPakku }: {
   close: () => void;
@@ -11,7 +40,6 @@ export function WorkspaceDialog({ close, onConnect, onSave, openPrism, openPakku
   openPrism: () => void;
   openPakku: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [config, setConfig] = useState<WorkspaceConfig>();
   const [jarPath, setJarPath] = useState("");
   const [busy, setBusy] = useState(false);
@@ -19,7 +47,6 @@ export function WorkspaceDialog({ close, onConnect, onSave, openPrism, openPakku
   const [message, setMessage] = useState("");
 
   useEffect(() => {
-    dialog.current?.showModal();
     const controller = new AbortController();
     const report = (error: Error) => { if (!controller.signal.aborted) setError(error.message); };
     void getJson<WorkspaceConfig>("/api/workspace", controller.signal).then((next) => {
@@ -49,8 +76,7 @@ export function WorkspaceDialog({ close, onConnect, onSave, openPrism, openPakku
     return saved;
   }
 
-  return <dialog className="workspace-dialog" ref={dialog} onClose={close} aria-labelledby="workspace-title">
-    <h2 id="workspace-title">Workspace</h2>
+  return <WorkspaceModal className="workspace-dialog" title="Workspace" titleId="workspace-title" close={close}>
     {!config && !error && <p role="status">Loading workspace…</p>}
     {config && <fieldset disabled={busy}>
       <section className="workspace-fields">
@@ -101,5 +127,5 @@ export function WorkspaceDialog({ close, onConnect, onSave, openPrism, openPakku
     {error && <p className="pack-error" role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
     <div className="dialog-actions"><button onClick={close}>Close</button></div>
-  </dialog>;
+  </WorkspaceModal>;
 }

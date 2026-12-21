@@ -1,13 +1,37 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { BRIDGE_CONNECTION_FILE, type CreatePrismInstanceRequest, type PrismGroupSummary, type PrismInstance, type UpdatePrismInstanceRequest } from "@lodestone/protocol";
+import { BRIDGE_CONNECTION_FILE, type CreatePrismInstanceRequest, type PrismGroupSummary, type PrismInstance, type PrismListResponse, type UpdatePrismInstanceRequest } from "@lodestone/protocol";
 import { object, readJson, string, writeJson } from "./local-json";
 
 const loaderIds = { fabric: "net.fabricmc.fabric-loader", neoforge: "net.neoforged" };
 
-export function detectPrismRoot(custom: string | null) {
-  if (custom) return custom;
+export const prismFlatpakId = "org.prismlauncher.PrismLauncher";
+export const prismFlatpakCommand = `flatpak run ${prismFlatpakId}`;
+
+export async function detectPrismExecutable() {
+  const executable = Bun.which("prismlauncher");
+  if (executable) return executable;
+  for (const path of ["/usr/bin/prismlauncher", "/usr/local/bin/prismlauncher"]) {
+    try {
+      if (!statSync(path).isFile()) continue;
+      accessSync(path, constants.X_OK);
+      return path;
+    } catch {}
+  }
+  const flatpak = Bun.which("flatpak");
+  if (flatpak) {
+    try {
+      const probe = Bun.spawn([flatpak, "info", prismFlatpakId], {
+        stdout: "ignore", stderr: "ignore", signal: AbortSignal.timeout(2000),
+      });
+      if (await probe.exited === 0) return prismFlatpakCommand;
+    } catch {}
+  }
+  return null;
+}
+
+function detectPrismRoot() {
   return [".local/share/PrismLauncher", ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"]
     .map((path) => join(homedir(), path)).find((path) => existsSync(join(path, "instances"))) ?? null;
 }
@@ -16,10 +40,16 @@ function readGroups(folder: string) {
   return object(readJson(join(folder, "instgroups.json")));
 }
 
-export function listPrismInstances(custom: string | null) {
-  const root = detectPrismRoot(custom);
+export async function listPrismInstances(custom: string | null): Promise<PrismListResponse> {
+  const detectedRoot = detectPrismRoot();
+  const root = custom ?? detectedRoot;
+  const groups = readInstances(root);
+  return { root, groups, detectedRoot, detectedExecutable: await detectPrismExecutable() };
+}
+
+function readInstances(root: string | null): PrismGroupSummary[] {
   const groups = new Map<string | null, PrismGroupSummary>();
-  if (!root || !existsSync(join(root, "instances"))) return { root, groups: [] };
+  if (!root || !existsSync(join(root, "instances"))) return [];
   const folder = join(root, "instances");
   const membership = new Map<string, string>();
   for (const [name, value] of Object.entries(object(readGroups(folder).groups))) {
@@ -61,9 +91,9 @@ export function listPrismInstances(custom: string | null) {
     summary.instances.push(instance);
     groups.set(group, summary);
   }
-  return { root, groups: [...groups.values()].map((group) => ({
+  return [...groups.values()].map((group) => ({
     ...group, instances: group.instances.sort((a, b) => a.name.localeCompare(b.name)),
-  })) };
+  }));
 }
 
 async function recommendedLoaderVersion(loader: keyof typeof loaderIds, minecraftVersion: string) {
@@ -102,7 +132,7 @@ export async function createPrismInstance(custom: string | null, body: Record<st
   }
   const id = name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   if (!id) throw new Error("Use at least one letter or number in the instance name.");
-  const root = detectPrismRoot(custom);
+  const root = custom ?? detectPrismRoot();
   if (!root || !existsSync(root)) throw new Error("Set a valid Prism Launcher folder first.");
   const settings = memorySettings(minMemoryMb, maxMemoryMb);
   const jar = installBridge ? bridgeJar(loader) : undefined;
@@ -172,7 +202,8 @@ function copyBridge(path: string, jar: string) {
 }
 
 export function findPrismInstance(custom: string | null, dir: unknown) {
-  const { root, groups } = listPrismInstances(custom);
+  const root = custom ?? detectPrismRoot();
+  const groups = readInstances(root);
   if (typeof dir !== "string" || !dir) throw new Error("Select a valid Prism instance.");
   if (root) for (const { instances } of groups) {
     for (const instance of instances) {
@@ -272,7 +303,7 @@ function memorySettings(min: unknown, max: unknown, currentMin?: number, current
   return settings;
 }
 
-function validGroup(group: unknown): group is string {
+export function validGroup(group: unknown): group is string {
   return typeof group === "string" && group.length <= 80 && !/[\x00-\x1f]/.test(group);
 }
 
