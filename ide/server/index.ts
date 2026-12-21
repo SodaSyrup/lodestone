@@ -9,7 +9,7 @@ import { BridgeClient } from "./bridge-client";
 import { versionDiff } from "./diff";
 import { isRegistryKind, isSampleSnapshot, RegistryStore } from "./store";
 
-import { dataDir, object, readJson, string, writeJson } from "./local-json";
+import { dataDir, object, readJson, stateDir, string, workspaceDataPath, writeJson } from "./local-json";
 import { createPrismInstance, installBridgeToInstance, listPrismInstances, PrismNotFound, updatePrismInstance, validGroup } from "./prism";
 import { pakkuSummary, preparePakkuVersion, syncOverrides, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
 import { cachedPlatformUpdates, checkPlatformUpdates, getModrinthIcons, getModrinthProject, searchModrinth } from "./platforms";
@@ -25,16 +25,52 @@ import { assetSetupStatus, resolveIcon, resolveTexture, validateMinecraftJar } f
 import { scanWorkspaceSnapshot } from "./static-scan";
 import { loadRunConfigs, saveRunConfigs } from "./run-configs";
 
-const workspaceFile = resolve(dataDir, "workspace.json");
-const saved = object(readJson(workspaceFile));
-let workspace: WorkspaceConfig = {
-  minecraftJarPath: string(saved.minecraftJarPath) ?? null,
-  packPath: string(saved.packPath) ?? null,
-  instancePath: string(Bun.env.LODESTONE_INSTANCE_PATH) ?? string(saved.instancePath) ?? null,
-  prismRoot: string(saved.prismRoot) ?? null,
-  prismExecutable: string(saved.prismExecutable) ?? null,
-  prismTestGroup: validGroup(saved.prismTestGroup) ? string(saved.prismTestGroup) ?? null : null,
-};
+const workspaceFile = resolve(stateDir, "workspace.json");
+
+function parseWorkspace(value: unknown): WorkspaceConfig {
+  const saved = object(value);
+  return {
+    minecraftJarPath: string(saved.minecraftJarPath) ?? null,
+    packPath: string(saved.packPath) ?? null,
+    instancePath: string(saved.instancePath) ?? null,
+    prismRoot: string(saved.prismRoot) ?? null,
+    prismExecutable: string(saved.prismExecutable) ?? null,
+    prismTestGroup: validGroup(saved.prismTestGroup) ? string(saved.prismTestGroup) ?? null : null,
+  };
+}
+
+function loadWorkspaceSettings(selection: WorkspaceConfig, changes: Partial<WorkspaceConfig> = {}) {
+  const root = workspaceRoot(selection);
+  if (!root) return selection;
+  const saved = readJson(workspaceDataPath(root, "workspace.json"));
+  if (saved === undefined) return selection;
+
+  const settings = { ...parseWorkspace(saved), ...changes };
+  if (workspaceRoot(settings) !== root) {
+    settings.packPath = selection.packPath;
+    settings.instancePath = selection.instancePath;
+  }
+  if (!Object.hasOwn(changes, "minecraftJarPath")) {
+    settings.minecraftJarPath ??= selection.minecraftJarPath;
+  }
+  return settings;
+}
+
+function persistWorkspace(config: WorkspaceConfig) {
+  const root = workspaceRoot(config);
+  if (root) writeJson(workspaceDataPath(root, "workspace.json"), config);
+  writeJson(workspaceFile, root ? { packPath: config.packPath, instancePath: config.instancePath } : config);
+}
+
+const saved = readJson(workspaceFile);
+const selection = parseWorkspace(saved ?? readJson(resolve(dataDir, "workspace.json")));
+const instancePath = string(Bun.env.LODESTONE_INSTANCE_PATH);
+if (instancePath) selection.instancePath = instancePath;
+let workspace = loadWorkspaceSettings(selection, instancePath ? { instancePath } : {});
+const initialRoot = workspaceRoot(workspace);
+if (initialRoot && (saved === undefined || readJson(workspaceDataPath(initialRoot, "workspace.json")) === undefined)) {
+  persistWorkspace(workspace);
+}
 
 function activeSnapshot() {
   const snapshot = store.snapshot()!;
@@ -200,10 +236,12 @@ async function executeRunConfig(config: RunConfig): Promise<RunConfigExecutionRe
 }
 
 function saveWorkspace(updated: WorkspaceConfig, scan = true) {
-  if (scan && workspaceRoot(updated)) scanWorkspace(updated);
+  const root = workspaceRoot(updated);
+  const rootChanged = workspaceRoot(workspace) !== root;
+  if (root && rootChanged) loadRunConfigs(root);
+  persistWorkspace(updated);
+  if (scan && root) scanWorkspace(updated);
   else if (scan && workspaceRoot(workspace)) store.activate(sampleId);
-  writeJson(workspaceFile, updated);
-  const rootChanged = workspaceRoot(workspace) !== workspaceRoot(updated);
   if (workspace.packPath !== updated.packPath || workspace.instancePath !== updated.instancePath) {
     reconciliationIssues = [];
     workspaceGeneration++;
@@ -281,10 +319,10 @@ async function post(request: Request, path: string) {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return failure("Expected a JSON object.");
   if (path === "/api/platforms/check-updates") return Response.json(await checkPlatformUpdates(workspace.packPath, body.force === true));
-  if (path === "/api/run-configs") return Response.json(saveRunConfigs(body));
+  if (path === "/api/run-configs") return Response.json(saveRunConfigs(workspaceRoot(workspace), body));
   if (path === "/api/run-configs/execute") {
     if (typeof body.id !== "string" || !body.id) return failure("Enter a configuration ID.");
-    const config = loadRunConfigs().configs.find(({ id }) => id === body.id);
+    const config = loadRunConfigs(workspaceRoot(workspace)).configs.find(({ id }) => id === body.id);
     if (!config) return failure("Configuration not found.", 404);
     if (cliRunning) return failure("A command is already running.", 409);
     cliRunning = true;
@@ -304,15 +342,12 @@ async function post(request: Request, path: string) {
     const error = validateMinecraftJar(minecraftJarPath);
     if (error) return failure(error);
     const updated = { ...workspace, minecraftJarPath };
-    if (workspaceRoot(updated)) scanWorkspace(updated);
-    writeJson(workspaceFile, updated);
-    workspace = updated;
-    publish();
+    saveWorkspace(updated, !!workspaceRoot(updated));
     return Response.json(assetSetupStatus(workspace));
   }
   if (path === "/api/workspace/browse") return browsePath(body);
   if (path === "/api/workspace") {
-    const updated = { ...workspace };
+    const changes: Partial<WorkspaceConfig> = {};
     for (const key of ["packPath", "instancePath", "prismRoot", "minecraftJarPath"] as const) {
       if (!Object.hasOwn(body, key)) continue;
       const value = body[key];
@@ -320,10 +355,10 @@ async function post(request: Request, path: string) {
         return failure("Enter valid workspace paths.");
       }
       const path = string(value);
-      updated[key] = path ? resolve(path) : null;
+      changes[key] = path ? resolve(path) : null;
     }
-    if (updated.minecraftJarPath && updated.minecraftJarPath !== workspace.minecraftJarPath) {
-      const error = validateMinecraftJar(updated.minecraftJarPath);
+    if (changes.minecraftJarPath && changes.minecraftJarPath !== workspace.minecraftJarPath) {
+      const error = validateMinecraftJar(changes.minecraftJarPath);
       if (error) return failure(error);
     }
     if (Object.hasOwn(body, "prismExecutable")) {
@@ -331,14 +366,18 @@ async function post(request: Request, path: string) {
       if (value !== null && (typeof value !== "string" || /[\x00-\x1f]/.test(value))) {
         return failure("Enter a valid Prism executable path or command.");
       }
-      updated.prismExecutable = string(value) ?? null;
+      changes.prismExecutable = string(value) ?? null;
     }
     if (Object.hasOwn(body, "prismTestGroup")) {
       const value = body.prismTestGroup;
       if (value !== null && !validGroup(value)) return failure("Enter a valid Prism group.");
-      updated.prismTestGroup = string(value) ?? null;
+      changes.prismTestGroup = string(value) ?? null;
     }
     const scan = ["packPath", "instancePath", "minecraftJarPath"].some((key) => Object.hasOwn(body, key));
+    const selection = { ...workspace, ...changes };
+    const updated = workspaceRoot(selection) === workspaceRoot(workspace)
+      ? selection
+      : loadWorkspaceSettings(selection, changes);
     saveWorkspace(updated, scan);
     return Response.json(workspace);
   }
@@ -566,7 +605,7 @@ const server = Bun.serve({
         }
         return png(resolveIcon(workspace, item), "Icon not found.");
       }
-      if (url.pathname === "/api/run-configs") return Response.json(loadRunConfigs());
+      if (url.pathname === "/api/run-configs") return Response.json(loadRunConfigs(workspaceRoot(workspace)));
       if (url.pathname === "/api/workspace") return Response.json(workspace);
       if (url.pathname === "/api/prism/instances") return Response.json(await listPrismInstances(workspace.prismRoot));
       if (url.pathname === "/api/platforms/updates") return Response.json(cachedPlatformUpdates(workspace.packPath));

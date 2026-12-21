@@ -1,14 +1,16 @@
 import { resolve } from "node:path";
 import type { RunConfig, RunConfigState } from "@lodestone/protocol";
 import { validatePakku } from "./cli";
-import { dataDir, object, readJson, string, writeJson } from "./local-json";
+import { dataDir, object, readJson, string, workspaceDataPath, writeJson } from "./local-json";
 
-const path = resolve(dataDir, "run-configs.json");
+function pathFor(root: string | null) {
+  return root ? workspaceDataPath(root, "run-configs.json") : resolve(dataDir, "run-configs.json");
+}
 
-export function loadRunConfigs(): RunConfigState {
-  const saved = readJson(path);
+export function loadRunConfigs(root: string | null): RunConfigState {
+  const saved = readJson(pathFor(root));
   if (saved !== undefined) return validateState(saved);
-  return saveRunConfigs({
+  return saveRunConfigs(root, {
     activeId: "prism",
     configs: [
       { id: "prism", name: "Launch Prism Instance", kind: "prism_launch" },
@@ -93,8 +95,8 @@ function validateState(value: unknown): RunConfigState {
   return { activeId, configs };
 }
 
-export function saveRunConfigs(value: unknown): RunConfigState {
+export function saveRunConfigs(root: string | null, value: unknown): RunConfigState {
   const state = validateState(value);
-  writeJson(path, state);
+  writeJson(pathFor(root), state);
   return state;
 }
