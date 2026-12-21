@@ -1,3 +1,4 @@
+import { EditAnywhereContext } from "./context-menu";
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ItemEntry, KubeJsInsertRequest, RecipeEntry, RecipeIngredient, RegistryKind, Snapshot } from "@lodestone/protocol";
 
@@ -50,6 +51,7 @@ export function Slot({ ingredient, catalog, item, count, onSelect, decorative, o
   onSelect?: SelectEntry;
 }) {
   const revision = useContext(AssetRevision);
+  const editAnywhere = useContext(EditAnywhereContext);
   const className = `slot${output ? " slot-output" : ""}${status ? " is-obliterated" : ""}`;
   const style = inContainer ? undefined : {
     "--slot-texture": `url("${guiTexture("sprites/container/slot", revision)}")`,
@@ -80,9 +82,11 @@ export function Slot({ ingredient, catalog, item, count, onSelect, decorative, o
     </span>
   </>;
   const label = `${tagId ? "Tag " : ""}${title}, ${id}${status ? `, ${status}` : ""}`;
+  const onContextMenu = itemId && editAnywhere
+    ? (event: React.MouseEvent) => editAnywhere.openItemMenu(event, itemId) : undefined;
   return onSelect
-    ? <button type="button" className={className} style={style} aria-label={label} onClick={() => onSelect(tagId ? "tags" : "items", id, tagId ? "minecraft:item" : undefined)}>{children}</button>
-    : <span className={className} style={style} tabIndex={decorative ? undefined : 0} aria-label={label}>{children}</span>;
+    ? <button type="button" className={className} style={style} aria-label={label} onContextMenu={onContextMenu} onClick={() => onSelect(tagId ? "tags" : "items", id, tagId ? "minecraft:item" : undefined)}>{children}</button>
+    : <span className={className} style={style} tabIndex={decorative ? undefined : 0} aria-label={label} onContextMenu={onContextMenu}>{children}</span>;
 }
 
 function FurnaceSprite({ station, sprite, revision }: {
@@ -101,7 +105,7 @@ function ItemIcon({ id, revision, fallback }: { id: string; revision: string; fa
     src={`/api/icon?${new URLSearchParams({ item: id, v: revision })}`} onError={() => setFailed(true)} />;
 }
 
-export function CopyKubeJs({ id, onKubeJsAction }: { id: string; onKubeJsAction?: KubeJsAction }) {
+export function CopyKubeJs({ id, onKubeJsAction, onEdit }: { id: string; onKubeJsAction?: KubeJsAction; onEdit?: () => void }) {
   const [message, setMessage] = useState("");
   const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(reset.current), []);
@@ -117,6 +121,7 @@ export function CopyKubeJs({ id, onKubeJsAction }: { id: string; onKubeJsAction?
         setMessage("Could not copy KubeJS.");
       }
     }}>Copy KubeJS</button>
+      {onEdit && <button type="button" onClick={onEdit}>Edit in KubeJS</button>}
       {onKubeJsAction && <button type="button" onClick={() =>
         void onKubeJsAction({ action: "remove_recipe", id })}>Remove in KubeJS</button>}
     </div>
@@ -168,7 +173,7 @@ function workstationWords(text: string) {
   return text.replaceAll("_", " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }
 
-export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact, showCopy = true, onKubeJsAction }: {
+export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact, showCopy = true, onKubeJsAction, onEditRecipe }: {
   recipe: RecipeEntry;
   catalog: VisualCatalog;
   onSelect: SelectEntry;
@@ -177,8 +182,10 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
   compact?: boolean;
   showCopy?: boolean;
   onKubeJsAction?: KubeJsAction;
+  onEditRecipe?: (recipe: RecipeEntry) => void;
 }) {
   const revision = useContext(AssetRevision);
+  const editAnywhere = useContext(EditAnywhereContext);
   const type = recipe.type.split(":").at(-1) ?? recipe.type;
   const namespace = recipe.type.includes(":") ? recipe.type.split(":")[0] : "minecraft";
   const vanilla = namespace === "minecraft";
@@ -211,7 +218,8 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
     <Slot key={index} ingredient={input} catalog={catalog} onSelect={onSelect} inContainer={inContainer} />);
   const result = <Slot ingredient={recipe.result ? { item: recipe.result.item } : undefined} count={recipe.result?.count}
     catalog={catalog} onSelect={onSelect} inContainer={!!container} output />;
-  return <article className={`recipe-card ${compact ? "compact-recipe" : ""}`}>
+  return <article className={`recipe-card ${compact ? "compact-recipe" : ""}`}
+    onContextMenu={(event) => editAnywhere?.openRecipeMenu(event, recipe)}>
     <div className="recipe-heading">
       <div>
         {onOpen ? <button className="recipe-link" onClick={onOpen}>{recipe.id}</button> : <strong>{heading ?? recipe.id}</strong>}
@@ -220,7 +228,8 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
           {cookingSeconds.toFixed(1)}s · {cookingTime}t{experience > 0 && ` · ${experience} XP`}
         </small>}
       </div>
-      {showCopy && <CopyKubeJs id={recipe.id} onKubeJsAction={onKubeJsAction} />}
+      {showCopy && <CopyKubeJs id={recipe.id} onKubeJsAction={onKubeJsAction}
+        onEdit={onEditRecipe && (() => onEditRecipe(recipe))} />}
     </div>
     {container ? <>
       <div className={`recipe-container ${crafting ? "crafting-container" : furnace ? "furnace-container" : "smithing-container"}`}

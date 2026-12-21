@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import type { Snapshot, SnapshotMetadata, VersionDiff } from "@lodestone/protocol";
-import { makeCatalog, RecipeCard, Slot, type SelectEntry, type VisualCatalog } from "./visuals";
+import type { RecipeEntry, Snapshot, SnapshotMetadata, VersionDiff } from "@lodestone/protocol";
+import { makeCatalog, RecipeCard, Slot, type KubeJsAction, type SelectEntry, type VisualCatalog } from "./visuals";
 
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, { signal });
@@ -90,8 +90,10 @@ function changeRows<T>(group: { added: T[]; removed: T[]; changed: { after: T }[
   ];
 }
 
-export function Compare({ baseId, targetId, view: initialView, revision, onSelect }: Comparison & {
+export function Compare({ baseId, targetId, view: initialView, revision, onSelect, onEditRecipe, onKubeJsAction }: Comparison & {
   revision: number;
+  onEditRecipe: (recipe: RecipeEntry) => void;
+  onKubeJsAction?: KubeJsAction;
   onSelect: (snapshotId: string, ...entry: Parameters<SelectEntry>) => void;
 }) {
   const [data, setData] = useState<{ diff: VersionDiff; base: VisualCatalog; target: VisualCatalog }>();
@@ -181,8 +183,10 @@ export function Compare({ baseId, targetId, view: initialView, revision, onSelec
         {[...diff.recipes.changed, ...diff.recipes.removed.map((before) => ({ before, after: undefined })),
           ...diff.recipes.added.map((after) => ({ before: undefined, after }))].map(({ before, after }) =>
           <div className="diff-columns" key={before?.id ?? after?.id}>
-            {before ? <RecipeCard recipe={before} catalog={current.base} onSelect={oldEntry} onOpen={() => oldEntry("recipes", before.id)} /> : <p className="empty-diff">No recipe</p>}
-            {after ? <RecipeCard recipe={after} catalog={current.target} onSelect={newEntry} onOpen={() => newEntry("recipes", after.id)} /> : <p className="empty-diff">No recipe</p>}
+            {before ? <RecipeCard recipe={before} catalog={current.base} onSelect={oldEntry}
+              onOpen={() => oldEntry("recipes", before.id)} onEditRecipe={onEditRecipe} onKubeJsAction={onKubeJsAction} /> : <p className="empty-diff">No recipe</p>}
+            {after ? <RecipeCard recipe={after} catalog={current.target} onSelect={newEntry}
+              onOpen={() => newEntry("recipes", after.id)} onEditRecipe={onEditRecipe} onKubeJsAction={onKubeJsAction} /> : <p className="empty-diff">No recipe</p>}
           </div>)}
         {!diff.recipes.changed.length && !diff.recipes.added.length && !diff.recipes.removed.length && <p>No recipe changes.</p>}
       </section>

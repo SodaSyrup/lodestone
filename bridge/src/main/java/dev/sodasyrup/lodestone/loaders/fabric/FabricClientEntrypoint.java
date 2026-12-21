@@ -11,7 +11,7 @@ public final class FabricClientEntrypoint implements ClientModInitializer {
     public void onInitializeClient() {
         ClientLifecycleEvents.CLIENT_STARTED.register(client ->
                 LodestoneBridge.startClient("fabric", client.gameDirectory.toPath(), client,
-                        client::reloadResourcePacks, new BridgeItemIcons(client)::render));
+                        client::reloadResourcePacks, client::stop, new BridgeItemIcons(client)::render));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> LodestoneBridge.stop());
     }
 }

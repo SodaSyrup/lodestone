@@ -41,9 +41,9 @@ export function KubeJsErrors({ errors, scripts, open }: {
   })}</ul>;
 }
 
-export function KubeJsSidebar({ summary, error, active, canCreate, open, onCreate }: {
+export function KubeJsSidebar({ summary, error, active, canCreate, open, onCreate, onVisualRecipe }: {
   summary?: KubeJsSummary; error: string; active?: KubeJsFile; canCreate: boolean;
-  open: (file: KubeJsFile) => void; onCreate: (file: KubeJsFile) => void;
+  open: (file: KubeJsFile) => void; onCreate: (file: KubeJsFile) => void; onVisualRecipe: () => void;
 }) {
   const [bucket, setBucket] = useState<KubeJsScriptBucket>("server_scripts");
   const [template, setTemplate] = useState("recipes");
@@ -61,6 +61,7 @@ export function KubeJsSidebar({ summary, error, active, canCreate, open, onCreat
   return <div className="sidebar-scroll">
     <div className="kubejs-toolbar">
       <button aria-expanded={showCreate} disabled={!canCreate} onClick={() => setShowCreate(!showCreate)}>+ New Script</button>
+      <button className="primary-button" disabled={!canCreate} onClick={onVisualRecipe}>+ Visual Recipe</button>
       <input type="search" aria-label="Filter scripts" placeholder="Filter scripts..." value={filter}
         onChange={(event) => setFilter(event.target.value)} />
     </div>

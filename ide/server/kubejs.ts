@@ -1,7 +1,7 @@
-import { closeSync, constants, copyFileSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs";
 import { parse } from "acorn";
 import { basename, join } from "node:path";
-import type { KubeJsInsertAction, KubeJsInsertResult, KubeJsLogError, KubeJsReference, KubeJsScriptBucket, KubeJsSummary, WorkspaceConfig } from "@lodestone/protocol";
+import type { KubeJsInsertAction, KubeJsInsertResult, KubeJsLogError, KubeJsRecipeWriteResult, KubeJsReference, KubeJsScriptBucket, KubeJsSummary, WorkspaceConfig } from "@lodestone/protocol";
 import { isWorkspaceDirectory, readWorkspaceFile, workspaceFiles, writeWorkspaceFile } from "./files";
 import { classifyReloadScope } from "./reload-scope";
 
@@ -27,8 +27,9 @@ const templates = {
 type RootKind = KubeJsSummary["rootKind"];
 type Location = { workspacePath: string; folder: string; kind: RootKind };
 
-function detectRoots(workspace: WorkspaceConfig): Location[] {
+function detectRoots(workspace: WorkspaceConfig, rootKind?: RootKind): Location[] {
   for (const kind of ["pack", "instance"] as const) {
+    if (rootKind && kind !== rootKind) continue;
     const path = kind === "pack" ? workspace.packPath : workspace.instancePath;
     if (!path || !lstatSync(path, { throwIfNoEntry: false })) continue;
     const workspacePath = realpathSync(path);
@@ -40,13 +41,12 @@ function detectRoots(workspace: WorkspaceConfig): Location[] {
   return [];
 }
 
-function writableRoot(workspace: WorkspaceConfig, bucket: KubeJsScriptBucket): Location {
-  const [detected] = detectRoots(workspace);
-  if (workspace.packPath && lstatSync(workspace.packPath, { throwIfNoEntry: false })) {
+function writableRoot(workspace: WorkspaceConfig, bucket: KubeJsScriptBucket, preferOverrides = true): Location {
+  const [detected] = detectRoots(workspace, workspace.packPath ? "pack" : "instance");
+  if (preferOverrides && workspace.packPath && lstatSync(workspace.packPath, { throwIfNoEntry: false })) {
     const workspacePath = realpathSync(workspace.packPath);
-    const parent = bucket === "client_scripts"
-      ? clientOverrides.find((folder) => isWorkspaceDirectory(workspacePath, folder))
-      : isWorkspaceDirectory(workspacePath, commonOverrides) ? commonOverrides : undefined;
+    const folders = bucket === "client_scripts" ? [...clientOverrides, commonOverrides, "overrides"] : [commonOverrides, "overrides"];
+    const parent = folders.find((folder) => isWorkspaceDirectory(workspacePath, folder));
     if (parent) return { workspacePath, folder: `${parent}/kubejs`, kind: "pack" };
   }
   if (detected) return detected;
@@ -70,7 +70,9 @@ function scriptScope(bucket: KubeJsScriptBucket) {
 
 export function kubeJsScriptFile(workspace: WorkspaceConfig, path: unknown, rootKind: unknown) {
   if (typeof path !== "string") throw new Error("Open a KubeJS script file.");
-  const root = detectRoots(workspace).find((root) => root.kind === rootKind && path.startsWith(`${root.folder}/`));
+  const root = rootKind === "pack" || rootKind === "instance"
+    ? detectRoots(workspace, rootKind).find((root) => path.startsWith(`${root.folder}/`))
+    : undefined;
   if (!root) {
     throw new Error("Open a script from the current KubeJS folder.");
   }
@@ -80,32 +82,27 @@ export function kubeJsScriptFile(workspace: WorkspaceConfig, path: unknown, root
   return { ...root, reloadScope: scriptScope(bucket), instanceRelativePath: `kubejs/${relativePath}` };
 }
 
-export function syncKubeJsScript(instancePath: string, file: ReturnType<typeof kubeJsScriptFile>, path: string) {
-  const instance = realpathSync(instancePath);
-  if (instance === file.workspacePath && path === file.instanceRelativePath) return;
-  const target = join(instance, file.instanceRelativePath);
-  ensureDirectories(instance, file.instanceRelativePath.slice(0, file.instanceRelativePath.lastIndexOf("/")));
-  const existing = lstatSync(target, { throwIfNoEntry: false });
-  if (existing && (!existing.isFile() || existing.nlink > 1)) throw new Error("The KubeJS script conflicts with an instance file.");
-  copyFileSync(join(file.workspacePath, path), target);
-}
-
-export function createKubeJsScript(workspace: WorkspaceConfig, { bucket, name, template }: Record<string, unknown>) {
-  const scriptBucket = buckets.find((value) => value === bucket);
-  if (!scriptBucket) throw new Error("Select a KubeJS script folder.");
+function scriptFilename(name: unknown) {
   if (typeof name !== "string") throw new Error("Enter a script filename.");
   const cleanName = name.trim().replace(/\.js$/i, "");
   if (!/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,119}$/.test(cleanName) || cleanName.includes("..") || cleanName.endsWith(".") ||
       /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(cleanName)) {
     throw new Error("Use a filename with letters, numbers, underscores, hyphens, or periods.");
   }
+  return `${cleanName}.js`;
+}
+
+export function createKubeJsScript(workspace: WorkspaceConfig, { bucket, name, template }: Record<string, unknown>) {
+  const scriptBucket = buckets.find((value) => value === bucket);
+  if (!scriptBucket) throw new Error("Select a KubeJS script folder.");
+  const filename = scriptFilename(name);
   if (typeof template !== "string" || !Object.hasOwn(templates, template)) throw new Error("Select a script template.");
   const starter = templates[template as keyof typeof templates];
   if (!(starter.buckets as readonly string[]).includes(scriptBucket)) throw new Error("Select a template for this script folder.");
   const root = writableRoot(workspace, scriptBucket);
   const directory = `${root.folder}/${scriptBucket}`;
   ensureDirectories(root.workspacePath, directory);
-  const relativePath = `${directory}/${cleanName}.js`;
+  const relativePath = `${directory}/${filename}`;
   const path = join(root.workspacePath, relativePath);
   writeFileSync(path, starter.content, { flag: "wx" });
   return { path, relativePath, root: root.kind };
@@ -274,7 +271,25 @@ export function insertKubeJsSnippet(workspace: WorkspaceConfig, { action, id, ta
 
   const root = writableRoot(workspace, action === "add_tooltip" ? "client_scripts" : "server_scripts");
   const handler = handlers[action];
-  const relativePath = `${root.folder}/${handler.file}`;
+  return writeHandlerStatements(workspace, root, handler.file, handler, [`event.${statement}`]);
+}
+
+export function writeKubeJsRecipeStatements(
+  workspace: WorkspaceConfig, { scriptName = "recipes.js", statements }: Record<string, unknown>,
+): KubeJsRecipeWriteResult {
+  const filename = scriptFilename(scriptName);
+  if (!Array.isArray(statements) || !statements.length || statements.length > 20 ||
+      statements.some((statement) => typeof statement !== "string" || !statement.trim() || statement.includes("\0"))) {
+    throw new Error("Enter 1 to 20 recipe statements without NUL bytes.");
+  }
+  const root = writableRoot(workspace, "server_scripts", false);
+  return writeHandlerStatements(workspace, root, `server_scripts/${filename}`, recipeHandler, statements);
+}
+
+function writeHandlerStatements(workspace: WorkspaceConfig, root: Location, file: string,
+  handler: { receiver: string; method: string; argument?: string }, statements: string[],
+): KubeJsInsertResult {
+  const relativePath = `${root.folder}/${file}`;
   ensureDirectories(root.workspacePath, relativePath.slice(0, relativePath.lastIndexOf("/")));
   const path = join(root.workspacePath, relativePath);
   const created = !lstatSync(path, { throwIfNoEntry: false });
@@ -282,6 +297,9 @@ export function insertKubeJsSnippet(workspace: WorkspaceConfig, { action, id, ta
   const content = created ? "" : readWorkspaceFile(fileWorkspace, relativePath).content;
   const separator = content.match(/\r\n|\n|\r/)?.[0] ?? "\n";
   const block = handlerBlock(content, handler);
+  const format = (parameter: string, indent: string) => statements.map((statement) =>
+    indent + statement.trim().replace(/^event\./, `${parameter}.`).replace(/\r\n|\r|\n/g, separator),
+  ).join(separator) + separator;
   let before: string;
   let inserted: string;
   let after = "";
@@ -291,14 +309,14 @@ export function insertKubeJsSnippet(workspace: WorkspaceConfig, { action, id, ta
     const end = block.close - closeIndent.length;
     const ownLine = end === 0 || /[\r\n]$/.test(content.slice(0, end));
     before = ownLine ? content.slice(0, end) : prefix + separator;
-    inserted = `${ownLine ? closeIndent : ""}  ${block.parameter}.${statement}${separator}`;
+    inserted = format(block.parameter, `${ownLine ? closeIndent : ""}  `);
     after = content.slice(ownLine ? end : block.close);
   } else {
-    const argument = "argument" in handler ? `${quote(handler.argument)}, ` : "";
+    const argument = handler.argument ? `${quote(handler.argument)}, ` : "";
     const head = `${handler.receiver}.${handler.method}(${argument}event => {`;
     before = content ? content + (/[\r\n]$/.test(content) ? separator : separator.repeat(2)) : "";
     before += head + separator;
-    inserted = `  event.${statement}${separator}})${separator}`;
+    inserted = `${format("event", "  ")}})${separator}`;
   }
   const next = before + inserted + after;
   if (created) writeFileSync(path, next, { flag: "wx" });

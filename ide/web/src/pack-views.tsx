@@ -1,3 +1,4 @@
+import { EditAnywhereContext } from "./context-menu";
 import { matchObliteratorItem, type ObliteratorState } from "./obliterator";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { PROGRESSION_EXCLUDED_ITEMS, PROGRESSION_STAGES, type EquipmentProgressionResponse, type EquipmentTierEntry,
@@ -645,6 +646,7 @@ type Camera = { x: number; y: number; scale: number };
 
 function GraphCanvas({ graph, select, focus, milestones }: { graph: ProgressionGraph; select: SelectEntry;
   focus: (id: string) => void; milestones: Map<string, ProgressionMilestone> }) {
+  const editAnywhere = useContext(EditAnywhereContext);
   const layout = useMemo(() => layoutProgression(graph), [graph]);
   const viewport = useRef<HTMLDivElement>(null);
   const drag = useRef<{ pointerId: number; x: number; y: number } | undefined>(undefined);
@@ -738,6 +740,7 @@ function GraphCanvas({ graph, select, focus, milestones }: { graph: ProgressionG
           return <button key={item.id} type="button" className="graph-node" aria-current={graph.focus === item.id}
             style={{ left: x, top: y, width: cardWidth, height: cardHeight }}
             title={`${item.name} (${item.id})\nClick to focus. Shift-click to open the item.`}
+            onContextMenu={(event) => editAnywhere?.openItemMenu(event, item.id)}
             onMouseEnter={() => setHighlight(item.id)} onMouseLeave={() => setHighlight(undefined)}
             onFocus={() => setHighlight(item.id)} onBlur={() => setHighlight(undefined)}
             onClick={(event) => event.shiftKey ? select("items", item.id) : focus(item.id)}>

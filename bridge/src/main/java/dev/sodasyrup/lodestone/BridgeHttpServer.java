@@ -33,7 +33,16 @@ import io.netty.handler.codec.http.websocketx.WebSocketFrame;
 import io.netty.handler.codec.http.websocketx.WebSocketServerHandshaker;
 import io.netty.handler.codec.http.websocketx.WebSocketServerHandshakerFactory;
 import io.netty.util.concurrent.ImmediateEventExecutor;
+import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandSource;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -134,6 +143,9 @@ final class BridgeHttpServer {
     private record Connection(int port, String token, String minecraftVersion, String loader, String instancePath) {
     }
 
+    private record CommandResult(boolean ok, String command, List<String> output) {
+    }
+
     private record ReloadRequest(String requestId, String scope) {
     }
 
@@ -185,6 +197,16 @@ final class BridgeHttpServer {
                 case "/api/icon" -> {
                     if (requireMethod(context, method, HttpMethod.GET)) {
                         handleIcon(context, uri);
+                    }
+                }
+                case "/api/command" -> {
+                    if (requireMethod(context, method, HttpMethod.POST)) {
+                        handleCommand(context, request.content().toString(StandardCharsets.UTF_8));
+                    }
+                }
+                case "/api/quit" -> {
+                    if (requireMethod(context, method, HttpMethod.POST)) {
+                        handleQuit(context);
                     }
                 }
                 case "/api/reload" -> {
@@ -351,10 +373,118 @@ final class BridgeHttpServer {
                 }, context.executor());
     }
 
+    private void handleCommand(ChannelHandlerContext context, String body) {
+        String command = null;
+        try {
+            var parsed = JsonParser.parseString(body);
+            if (parsed.isJsonObject()) {
+                command = stringValue(parsed.getAsJsonObject().get("command"));
+            }
+        } catch (JsonParseException ignored) {
+            // Invalid JSON uses the same response as a missing command.
+        }
+        if (command != null) {
+            command = command.strip();
+            if (command.startsWith("/")) {
+                command = command.substring(1).strip();
+            }
+        }
+        if (command == null || command.isBlank() || command.length() > 2000) {
+            respond(context, HttpResponseStatus.BAD_REQUEST,
+                    Map.of("error", "Command must contain 1 to 2000 characters."));
+            return;
+        }
+        var server = LodestoneBridge.server;
+        if (server == null) {
+            respond(context, HttpResponseStatus.CONFLICT, Map.of("error", "No world is currently loaded."));
+            return;
+        }
+        String input = command;
+        complete(context, onThread(server, () -> runCommand(server, input))
+                .exceptionally(error -> new CommandResult(false, input, List.of(reportError(error)))));
+    }
+
+    private CommandResult runCommand(MinecraftServer server, String command) {
+        if (LodestoneBridge.server != server) {
+            throw new IllegalStateException("The level stopped before the command");
+        }
+        var capture = new CommandCapture();
+        var level = server.overworld();
+        var source = new CommandSourceStack(capture, Vec3.atLowerCornerOf(level.getSharedSpawnPos()),
+                Vec2.ZERO, level, 4, "Lodestone", Component.literal("Lodestone"), server, null)
+                .withCallback((success, result) -> capture.failed |= !success);
+        try {
+            server.getCommands().performPrefixedCommand(source, "/" + command);
+        } catch (RuntimeException error) {
+            capture.failed = true;
+            capture.output.add(reportError(error));
+        }
+        return new CommandResult(!capture.failed, command, List.copyOf(capture.output));
+    }
+
+    private final class CommandCapture implements CommandSource {
+        private final List<String> output = new ArrayList<>();
+        private boolean failed;
+
+        @Override
+        public void sendSystemMessage(Component component) {
+            // Minecraft wraps command failures in a red component, including parse failures.
+            boolean failure = TextColor.fromLegacyFormat(ChatFormatting.RED).equals(component.getStyle().getColor());
+            failed |= failure;
+            append(component.getString(), failure);
+            if (failure) {
+                for (Component sibling : component.getSiblings()) {
+                    var hover = sibling.getStyle().getHoverEvent();
+                    if (hover != null) {
+                        Component detail = hover.getValue(HoverEvent.Action.SHOW_TEXT);
+                        if (detail != null) {
+                            append(detail.getString(), true);
+                        }
+                    }
+                }
+            }
+        }
+
+        private void append(String message, boolean failure) {
+            output.add(message);
+            if (failure) {
+                broadcast("log_error", Map.of("message", message));
+            } else {
+                broadcast("cli_output", Map.of("message", message, "stream", "stdout"));
+            }
+        }
+
+        @Override
+        public boolean acceptsSuccess() {
+            return true;
+        }
+
+        @Override
+        public boolean acceptsFailure() {
+            return true;
+        }
+
+        @Override
+        public boolean shouldInformAdmins() {
+            return false;
+        }
+    }
+
+    private static void handleQuit(ChannelHandlerContext context) {
+        var client = LodestoneBridge.client;
+        if (client == null) {
+            respond(context, HttpResponseStatus.CONFLICT, Map.of("error", "No Minecraft client is available"));
+            return;
+        }
+        respond(context, HttpResponseStatus.OK, Map.of("ok", true, "message", "Stopping Minecraft cleanly."));
+        context.executor().schedule(() -> client.executor().execute(client.stop()), 100, TimeUnit.MILLISECONDS);
+    }
+
     private void handleReload(ChannelHandlerContext context, String body) {
         ReloadRequest request = parseReload(body);
         if (request == null || request.requestId() == null || request.requestId().isBlank()
-                || !("SERVER_DATA".equals(request.scope()) || "CLIENT_ASSETS".equals(request.scope()))) {
+                || request.scope() == null || !List.of("SERVER_DATA", "CLIENT_ASSETS", "KUBEJS_SERVER",
+                        "KUBEJS_CLIENT").contains(request.scope())) {
             respond(context, HttpResponseStatus.BAD_REQUEST, Map.of("error", "Invalid reload request"));
             return;
         }
@@ -385,7 +515,12 @@ final class BridgeHttpServer {
 
     private CompletableFuture<ReloadResult> reload(ReloadRequest request) {
         broadcast("reload_started", request);
-        var reload = request.scope().equals("SERVER_DATA") ? reloadServer() : reloadClient();
+        var reload = switch (request.scope()) {
+            case "SERVER_DATA" -> reloadServer(false);
+            case "KUBEJS_SERVER" -> reloadServer(true);
+            case "KUBEJS_CLIENT" -> reloadClient(true);
+            default -> reloadClient(false);
+        };
         return reload.handleAsync((unused, error) -> {
             try {
                 var errors = error == null ? List.<String>of() : List.of(reportError(error));
@@ -398,7 +533,7 @@ final class BridgeHttpServer {
         }, loop.next());
     }
 
-    private CompletableFuture<Void> reloadServer() {
+    private CompletableFuture<Void> reloadServer(boolean kubejs) {
         var server = LodestoneBridge.server;
         if (server == null) {
             return CompletableFuture.failedFuture(new IllegalStateException("No server level is loaded"));
@@ -407,17 +542,31 @@ final class BridgeHttpServer {
             if (LodestoneBridge.server != server) {
                 throw new IllegalStateException("The level stopped before the reload");
             }
+            if (kubejs && runKubeJsReload(server, "server_scripts")) {
+                return CompletableFuture.<Void>completedFuture(null);
+            }
             return server.reloadResources(server.getPackRepository().getSelectedIds());
         }).thenCompose(future -> future).thenCompose(unused -> diffAfterReload(before)));
     }
 
-    private CompletableFuture<Void> reloadClient() {
+    private CompletableFuture<Void> reloadClient(boolean kubejs) {
         var client = LodestoneBridge.client;
         if (client == null) {
             return CompletableFuture.failedFuture(new IllegalStateException("No Minecraft client is available"));
         }
-        return reloadBaseline().thenCompose(before -> onThread(client.executor(), client.reload())
-                .thenCompose(future -> future).thenCompose(unused -> diffAfterReload(before)));
+        var server = LodestoneBridge.server;
+        return reloadBaseline().thenCompose(before -> {
+            CompletableFuture<?> scripts = kubejs && server != null
+                    ? onThread(server, () -> LodestoneBridge.server == server && runKubeJsReload(server, "client_scripts"))
+                    : CompletableFuture.completedFuture(null);
+            return scripts.thenCompose(unused -> onThread(client.executor(), client.reload()))
+                    .thenCompose(future -> future).thenCompose(unused -> diffAfterReload(before));
+        });
+    }
+
+    private boolean runKubeJsReload(MinecraftServer server, String scripts) {
+        return server.getCommands().getDispatcher().getRoot().getChild("kubejs") != null
+                && runCommand(server, "kubejs reload " + scripts).ok();
     }
 
     private CompletableFuture<BridgeSnapshot> reloadBaseline() {

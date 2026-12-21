@@ -7,7 +7,7 @@ import { dataDir, object, readJson, string, writeJson } from "./local-json";
 const platforms = ["modrinth", "curseforge"];
 const targets = ["multiplatform", ...platforms];
 const loaderNames = ["neoforge", "fabric", "forge", "quilt"] as const;
-const clientOverrideDirs = ["overrides", ".pakku/overrides", ".pakku/client-overrides"];
+const clientOverrideDirs = ["overrides", ".pakku/overrides", "client-overrides", ".pakku/client-overrides"];
 const overrideDirs = [...clientOverrideDirs, ".pakku/server-overrides"];
 
 function isReleaseType(value: unknown) {
@@ -20,7 +20,7 @@ function isDirectory(path: string) {
 
 function detectedOverrides(packPath: string, directories: string[]) {
   const hasPakkuDir = isDirectory(join(packPath, ".pakku"));
-  return directories.filter((path) => (path === "overrides" || hasPakkuDir) && isDirectory(join(packPath, path)));
+  return directories.filter((path) => (!path.startsWith(".pakku/") || hasPakkuDir) && isDirectory(join(packPath, path)));
 }
 
 function platformValue(value: unknown) {

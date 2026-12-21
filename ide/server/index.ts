@@ -17,9 +17,10 @@ import { cachedPlatformUpdates, checkPlatformUpdates, getModrinthIcons, getModri
 import { loadEquipmentStages, loadMilestones, loadNotes, saveEquipmentStage, saveMilestone, saveNote } from "./pack-meta";
 import { modAudit } from "./audit";
 import { equipmentProgression, progression } from "./progression";
-import { fileReloadScope, isIgnored, isWorkspaceDirectory, readWorkspaceFile, separatePack, workspaceRoot, writeWorkspaceFile } from "./files";
-import { createKubeJsScript, findKubeJsReferences, insertKubeJsSnippet, kubeJsScriptFile, kubeJsSummary, syncKubeJsScript } from "./kubejs";
+import { fileReloadScope, instanceRelativePath, mirrorPackFileToInstance, isIgnored, isWorkspaceDirectory, readWorkspaceFile, separatePack, workspaceRoot, writeWorkspaceFile } from "./files";
+import { createKubeJsScript, findKubeJsReferences, insertKubeJsSnippet, kubeJsScriptFile, kubeJsSummary, writeKubeJsRecipeStatements } from "./kubejs";
 import { obliteratorFileWorkspace, obliteratorSummary, saveObliteratorConfig, syncObliteratorToInstance, toggleObliteratorEntry } from "./obliterator";
+import { classifyReloadScope } from "./reload-scope";
 import { WorkspaceWatcher } from "./watcher";
 import { analyzeOverlay, reconcileOverlay } from "./overlay";
 import { checkoutGitBranch, GitBranchExists, GitReleaseConflict, gitAction, gitCommitDetail, gitDiff, gitStatus, queueGitOperation, releaseGitVersion, validateBranchName } from "./git";
@@ -81,6 +82,7 @@ const packConfigFolders = [
   [".pakku/overrides/config", "common"],
   [".pakku/client-overrides/config", "client"],
   ["overrides/config", "common"],
+  ["client-overrides/config", "client"],
   ["config", "common"],
 ] as const;
 
@@ -145,6 +147,11 @@ else if (!workspaceRoot(workspace) && store.activeId.startsWith("workspace-")) s
 const dist = resolve(import.meta.dir, "../web/dist");
 let bridge: BridgeClient | undefined;
 let connecting = false;
+let restartRequired = false;
+let restartRevision = 0;
+let gameAction = false;
+let applying = 0;
+let autoApplyQueue = Promise.resolve();
 let pollingBridge = false;
 let waitingForWorld = false;
 let refresh = Promise.resolve();
@@ -163,14 +170,17 @@ function cliOutput(message: string, stream: "stdout" | "stderr") {
   publish({ type: "cli_output", payload: { message, stream } });
 }
 
-async function reloadBridge(client: BridgeClient, scope: ReloadRequest["scope"], syncedOverrides = false) {
-  const changes = watcher.capture(scope);
+async function reloadBridge(client: BridgeClient, scope: ReloadRequest["scope"], syncedOverrides = false, savedPath?: string) {
+  const scriptReload = scope === "KUBEJS_SERVER" || scope === "KUBEJS_CLIENT";
+  const pendingScope = scope === "KUBEJS_SERVER" ? "SERVER_DATA" : scope === "KUBEJS_CLIENT" ? "CLIENT_ASSETS" : scope;
+  const changes = watcher.capture(pendingScope);
   const generation = workspaceGeneration;
-  const result = await client.reload({ requestId: crypto.randomUUID(), scope });
+  const result = await client.reload(scope);
   if (result.status >= 200 && result.status < 300) {
     const payload = JSON.parse(result.body || "{}");
     if (payload.success === true && workspaceGeneration === generation && bridge === client) {
-      if (!separatePack(workspace)) watcher.markApplied(changes);
+      if (scriptReload) watcher.markApplied(new Map([...changes].filter(([path]) => path === savedPath)));
+      else if (!separatePack(workspace)) watcher.markApplied(changes);
       else if (syncedOverrides) watcher.markApplied(new Map(
         [...changes].filter(([path]) => path.startsWith("overrides/")),
       ));
@@ -183,7 +193,7 @@ async function reloadBridge(client: BridgeClient, scope: ReloadRequest["scope"],
 function status(): InspectorStatus {
   const snapshot = store.header()!.metadata;
   const sample = isSampleSnapshot(snapshot.id);
-  return { connection: bridge?.live ? "live" : "offline", sample, snapshot, pendingChanges: workspaceRoot(workspace) ? watcher.changes : sampleChanges };
+  return { connection: bridge?.live ? "live" : "offline", sample, snapshot, restartRequired, applying: applying > 0 || gameAction, pendingChanges: workspaceRoot(workspace) ? watcher.changes : sampleChanges };
 }
 
 function publish(event: InspectorEvent = { type: "status", payload: status() }) {
@@ -204,8 +214,85 @@ function refreshLiveSnapshot(client: BridgeClient) {
   return operation;
 }
 
+function requireRestart() {
+  restartRequired = true;
+  restartRevision++;
+  publish();
+}
+
+function kubeJsReloadScope(path: string) {
+  const relativePath = instanceRelativePath(path);
+  if (!/\.[jt]s$/i.test(relativePath)) return;
+  if (relativePath.startsWith("kubejs/server_scripts/")) return "KUBEJS_SERVER";
+  if (relativePath.startsWith("kubejs/client_scripts/")) return "KUBEJS_CLIENT";
+}
+
+function autoApplyScript(client: BridgeClient, scope: "KUBEJS_SERVER" | "KUBEJS_CLIENT", path: string) {
+  applying++;
+  publish();
+  const operation = autoApplyQueue.then(async () => {
+    try {
+      if (bridge !== client || !client.live) throw new Error("The bridge disconnected before reload.");
+      const reply = await reloadBridge(client, scope, false, path);
+      const payload = JSON.parse(reply.body || "{}");
+      if (reply.status >= 300 || payload.success !== true) {
+        throw new Error(payload.errors?.join(" ") || payload.error || "Reload failed.");
+      }
+      await refreshLiveSnapshot(client);
+      return { reloaded: true };
+    } catch (error) {
+      return { reloaded: false, reloadError: (error as Error).message };
+    } finally {
+      applying--;
+      publish();
+    }
+  });
+  autoApplyQueue = operation.then(() => {});
+  return operation;
+}
+
+async function launchLinkedGame(restart: boolean) {
+  if (gameAction || applying || connecting) return failure("A bridge action is already in progress.", 409);
+  if (!restart && bridge?.live) return failure("The game is already live.", 409);
+  const config = workspace;
+  if (!config.instancePath) return failure("Link a Prism instance first.", 409);
+  gameAction = true;
+  publish();
+  try {
+    const { groups } = await listPrismInstances(config.prismRoot);
+    const linked = realpathSync(config.instancePath);
+    const instance = groups.flatMap(({ instances }) => instances)
+      .find(({ instancePath }) => existsSync(instancePath) && realpathSync(instancePath) === linked);
+    if (!instance) return failure("The linked folder does not match a Prism instance.", 404);
+    function checkWorkspace() {
+      if (workspace !== config) throw new Error("The workspace changed during launch.");
+    }
+    checkWorkspace();
+    if (restart && bridge?.live) {
+      const client = bridge;
+      const result = await client.quit();
+      if (!result.ok) throw new Error(result.message || "Minecraft did not accept the quit request.");
+      const deadline = Date.now() + 15000;
+      while (client.live && Date.now() < deadline) await Bun.sleep(Math.min(400, deadline - Date.now()));
+      if (client.live) return failure("Minecraft did not close within 15 seconds.", 504);
+    }
+    checkWorkspace();
+    if (separatePack(config)) syncOverrides(config);
+    const syncedRevision = restartRevision;
+    const result = await launchPrism(config, {
+      instanceDir: instance.id, world: config.prismDefaultWorld ?? undefined,
+    }, cliOutput);
+    if (!result.ok) throw new Error(result.stderr.trim() || "Prism could not launch the instance.");
+    if (restart && workspace === config && restartRevision === syncedRevision) restartRequired = false;
+    return Response.json({ ok: true, message: `Launching ${instance.name}.` });
+  } finally {
+    gameAction = false;
+    publish();
+  }
+}
+
 async function connectBridge(instancePath: string, readyClient?: BridgeClient) {
-  if (connecting) throw new Error("A bridge connection is already in progress.");
+  if (connecting || gameAction) throw new Error("A bridge action is already in progress.");
   connecting = true;
   let next: BridgeClient | undefined;
   const generation = workspaceGeneration;
@@ -221,7 +308,7 @@ async function connectBridge(instancePath: string, readyClient?: BridgeClient) {
     await client.connect((event) => {
       if (bridge !== client) return;
       publish(event);
-      if (event.type === "registry_diff" || (event.type === "reload_finished" && event.payload?.success)) {
+      if (event.type === "registry_diff" || (event.type === "reload_finished" && event.payload?.success && !applying)) {
         void refreshLiveSnapshot(client).catch(() => {});
       }
     }, () => {
@@ -231,6 +318,7 @@ async function connectBridge(instancePath: string, readyClient?: BridgeClient) {
     store.save(snapshot, true);
     bridge?.close();
     bridge = client;
+    restartRequired = false;
     waitingForWorld = !worldReady;
     reconciliationIssues = reconcileOverlay(predictions, snapshot);
     publish();
@@ -315,6 +403,7 @@ function saveWorkspace(updated: WorkspaceConfig, scan = true) {
     workspaceGeneration++;
     bridge?.close();
     bridge = undefined;
+    restartRequired = false;
   }
   workspace = updated;
   if (rootChanged) watcher.start(workspaceRoot(workspace));
@@ -386,8 +475,13 @@ async function post(request: Request, path: string) {
   }
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return failure("Expected a JSON object.");
-  if (path === "/api/obliterator") return Response.json(saveObliteratorConfig(workspace, body, activeSnapshot().mods));
-  if (path === "/api/obliterator/toggle") return Response.json(toggleObliteratorEntry(workspace, body, activeSnapshot().mods));
+  if (path === "/api/obliterator" || path === "/api/obliterator/toggle") {
+    const write = path.endsWith("/toggle") ? toggleObliteratorEntry : saveObliteratorConfig;
+    const result = write(workspace, body, activeSnapshot().mods);
+    requireRestart();
+    if (result.rootKind === "pack" && separatePack(workspace)) syncObliteratorToInstance(workspace);
+    return Response.json(result);
+  }
   if (path === "/api/obliterator/sync") return Response.json(syncObliteratorToInstance(workspace));
   if (path === "/api/platforms/check-updates") return Response.json(await checkPlatformUpdates(workspace.packPath, body.force === true));
   if (path === "/api/run-configs") return Response.json(saveRunConfigs(workspaceRoot(workspace), body));
@@ -459,7 +553,6 @@ async function post(request: Request, path: string) {
     saveWorkspace(updated, scan);
     return Response.json(workspace);
   }
-  if (path === "/api/kubejs/insert") return Response.json(insertKubeJsSnippet(workspace, body));
   if (path === "/api/kubejs/script") {
     try {
       return Response.json(createKubeJsScript(workspace, body), { status: 201 });
@@ -468,8 +561,30 @@ async function post(request: Request, path: string) {
       throw error;
     }
   }
+  if (path === "/api/kubejs/insert" || path === "/api/kubejs/recipe") {
+    if ((body.autoApply !== undefined && typeof body.autoApply !== "boolean") ||
+        (body.syncAndReload !== undefined && typeof body.syncAndReload !== "boolean")) {
+      return failure("Invalid auto-apply option.");
+    }
+    const write = path.endsWith("/recipe") ? writeKubeJsRecipeStatements : insertKubeJsSnippet;
+    const result = write(workspace, body);
+    const scope = kubeJsReloadScope(result.relativePath);
+    try {
+      if (result.root === "pack") {
+        mirrorPackFileToInstance(workspace, result.relativePath, instanceRelativePath(result.relativePath));
+      }
+      const client = bridge;
+      if (client?.live && scope && body.autoApply !== false && body.syncAndReload !== false) {
+        Object.assign(result, await autoApplyScript(client, scope, result.relativePath));
+      }
+    } catch (error) {
+      Object.assign(result, { reloaded: false, reloadError: (error as Error).message });
+    }
+    return Response.json(result);
+  }
   if (path === "/api/file") {
     const { path: file, content, original, syncAndReload } = body;
+    if (typeof file !== "string") return failure("Enter a relative path inside the workspace.");
     if (syncAndReload !== undefined && typeof syncAndReload !== "boolean") {
       return failure("Invalid sync and reload option.");
     }
@@ -477,25 +592,36 @@ async function post(request: Request, path: string) {
       obliteratorFileWorkspace(workspace, file, body.rootKind);
     const script = configWorkspace || body.rootKind === undefined ? undefined : kubeJsScriptFile(workspace, file, body.rootKind);
     const fileWorkspace = configWorkspace ?? (script ? { ...workspace, packPath: script.workspacePath } : workspace);
-    const scriptScope = script?.reloadScope;
-    const scope = script ? (scriptScope === "SERVER_DATA" || scriptScope === "CLIENT_ASSETS" ? scriptScope : undefined)
-      : fileReloadScope(workspace, file);
+    const scriptScope = kubeJsReloadScope(file);
+    const restart = classifyReloadScope(instanceRelativePath(file)) === "GAME_RESTART";
+    const scope = fileReloadScope(workspace, file);
     const client = bridge;
-    if (syncAndReload && (!client?.live || !scope)) {
+    if (syncAndReload && (!client?.live || !(scriptScope ?? scope))) {
       return failure("Sync and reload requires a live bridge and a file that supports live reload.", 409);
     }
     writeWorkspaceFile(fileWorkspace, file, content, original, body.root);
-    if (!syncAndReload || !client || !scope) {
-      return Response.json({ saved: true });
-    }
+    if (restart) requireRestart();
     try {
-      const syncedOverrides = !script && separatePack(workspace);
-      if (syncedOverrides) syncOverrides(workspace);
-      if (script?.kind === "pack" && workspace.instancePath) syncKubeJsScript(workspace.instancePath, script, file);
-      const result = await reloadBridge(client, scope, syncedOverrides);
-      const payload = JSON.parse(result.body || "{}");
-      return Response.json({ saved: true, reloaded: payload.success === true,
-        reloadError: payload.success === true ? undefined : payload.errors?.join(" ") || "Reload failed." });
+      if (body.rootKind !== "instance") {
+        if (basename(file) === "item_obliterator.json5" && separatePack(workspace) && obliteratorFileWorkspace(workspace, file, "pack")) {
+          syncObliteratorToInstance(workspace);
+        } else {
+          mirrorPackFileToInstance(workspace, file, script?.instanceRelativePath ??
+            (scriptScope || instanceRelativePath(file).startsWith("kubejs/") ? instanceRelativePath(file) : undefined));
+        }
+      }
+      if (client?.live && scriptScope && syncAndReload !== false) {
+        return Response.json({ saved: true, ...await autoApplyScript(client, scriptScope, file) });
+      }
+      if (syncAndReload && client && scope) {
+        const syncedOverrides = separatePack(workspace);
+        if (syncedOverrides) syncOverrides(workspace);
+        const result = await reloadBridge(client, scope, syncedOverrides);
+        const payload = JSON.parse(result.body || "{}");
+        return Response.json({ saved: true, reloaded: payload.success === true,
+          reloadError: payload.success === true ? undefined : payload.errors?.join(" ") || "Reload failed." });
+      }
+      return Response.json({ saved: true });
     } catch (error) {
       return Response.json({ saved: true, reloaded: false, reloadError: (error as Error).message });
     }
@@ -632,6 +758,20 @@ async function post(request: Request, path: string) {
     publish();
     return Response.json(metadata, { status: 201 });
   }
+  if (path === "/api/bridge/command") {
+    const command = typeof body.command === "string" ? body.command.trim().replace(/^\//, "").trim() : "";
+    if (!command || command.length > 2000 || /[\x00-\x1f]/.test(command)) return failure("Enter a valid in-game command.");
+    if (!bridge?.live) return failure("The bridge is offline.", 409);
+    return Response.json(await bridge.command(command));
+  }
+  if (path === "/api/bridge/boot" || path === "/api/bridge/restart") {
+    return launchLinkedGame(path.endsWith("/restart"));
+  }
+  if (path === "/api/bridge/refresh") {
+    if (!bridge?.live) return failure("The bridge is offline.", 409);
+    await refreshLiveSnapshot(bridge);
+    return Response.json(status());
+  }
   if (path === "/api/bridge/connect") {
     if (typeof body.instancePath !== "string" || !body.instancePath.trim() || body.instancePath.includes("\0")) {
       return failure("Enter a Minecraft instance path.");
@@ -691,7 +831,7 @@ const server = Bun.serve({
             return failure("Send a JSON request.", 415);
           }
         }
-        if (url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/run-configs/execute" || url.pathname === "/api/versions/release" || url.pathname === "/api/reload" || url.pathname === "/api/file" || url.pathname === "/api/workspace/browse") {
+        if (url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/run-configs/execute" || url.pathname === "/api/versions/release" || url.pathname === "/api/reload" || url.pathname.startsWith("/api/bridge/") || url.pathname === "/api/kubejs/insert" || url.pathname === "/api/kubejs/recipe" || url.pathname === "/api/file" || url.pathname === "/api/workspace/browse") {
           server.timeout(request, 0);
         }
         if (["/api/platforms/check-updates", "/api/prism/instances", "/api/prism/instances/sync-pack"].includes(url.pathname)) {
@@ -895,7 +1035,7 @@ function autoConnectPath() {
 }
 
 async function pollBridge() {
-  if (connecting || pollingBridge) return;
+  if (connecting || pollingBridge || gameAction) return;
   const path = autoConnectPath();
   const generation = workspaceGeneration;
   const current = bridge;
@@ -908,7 +1048,7 @@ async function pollBridge() {
     } else if (path && existsSync(resolve(path, BRIDGE_CONNECTION_FILE))) {
       const client = await BridgeClient.fromPath(path);
       if (await client.worldReady() && generation === workspaceGeneration && bridge === current &&
-          !bridge?.live && !connecting && autoConnectPath() === path) {
+          !bridge?.live && !connecting && !gameAction && autoConnectPath() === path) {
         await connectBridge(path, client);
       }
     }

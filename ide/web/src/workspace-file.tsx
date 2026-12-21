@@ -27,7 +27,7 @@ const snippets: Record<KubeJsScriptBucket, Record<string, string>> = {
 export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canReload, onDirty, onSaved, jumpLine, jumpSeq, scriptErrors }: {
   path: string; content: string; root: string; rootKind?: KubeJsScriptEntry["root"]; reloadScope?: ReloadScope;
   jumpLine?: number; jumpSeq?: number; scriptErrors?: KubeJsLogError[];
-  canReload: boolean; onDirty: (dirty: boolean) => void; onSaved: () => void;
+  canReload: boolean; onDirty: (dirty: boolean) => void; onSaved: (content: string) => void;
 }) {
   const [original, setOriginal] = useState(content);
   const [draft, setDraft] = useState(content);
@@ -41,7 +41,9 @@ export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canR
   const bucket = rootKind && (Object.keys(snippets) as KubeJsScriptBucket[]).find((key) => path.includes(`/${key}/`));
   const targetLine = errorJump && errorJump.sourceSeq === jumpSeq ? errorJump.line : jumpLine;
 
-  async function save(next: string, syncAndReload: boolean) {
+  const autoApply = /(?:^|\/)kubejs\/(server_scripts|client_scripts)\/.+\.[jt]s$/i.test(path);
+
+  async function save(next: string, syncAndReload?: boolean) {
     if (saving.current) return;
     saving.current = true;
     setBusy(true);
@@ -51,7 +53,7 @@ export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canR
         path, root, rootKind, content: next, original, syncAndReload,
       });
       setOriginal(next);
-      if (rootKind) onSaved();
+      onSaved(next);
       onDirty(draftRef.current !== next);
       setMessage(result.reloadError ? `Saved. ${result.reloadError}` : result.reloaded ? "Saved and reloaded." : "Saved.");
     } catch (error) {
@@ -67,8 +69,8 @@ export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canR
       <code className="crumbs" title={path}>{path}</code>
       {rootKind && reloadScope && <Scope scope={reloadScope} />}
       <span role="status">{message}</span>
-      <button className="primary-button" disabled={busy || draft === original} onClick={() => void save(draft, false)}>Save</button>
-      {canReload && <button disabled={busy} onClick={() => void save(draft, true)}>Save and Reload</button>}
+      <button className="primary-button" disabled={busy || draft === original} onClick={() => void save(draft)}>Save</button>
+      {canReload && !autoApply && <button disabled={busy} onClick={() => void save(draft, true)}>Save and Reload</button>}
     </div>
     {bucket && <div className="kubejs-snippets" role="group" aria-label="KubeJS Snippets">
       <strong>KubeJS Snippets</strong>
@@ -89,7 +91,7 @@ export function WorkspaceFile({ path, content, root, rootKind, reloadScope, canR
         draftRef.current = next;
         setDraft(next);
         onDirty(next !== original);
-      }} onSave={(next) => void save(next, false)} />
+      }} onSave={(next) => void save(next)} />
     </Suspense>
   </section>;
 }

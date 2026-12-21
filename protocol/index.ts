@@ -34,14 +34,26 @@ export interface KubeJsInsertRequest {
   id: string;
   tagId?: string;
   tooltip?: string;
+  autoApply?: boolean;
 }
 
 export interface KubeJsInsertResult {
+  reloaded?: boolean;
+  reloadError?: string;
   relativePath: string;
   root: "pack" | "instance";
   line: number;
   created: boolean;
 }
+
+export interface KubeJsRecipeWriteRequest {
+  scriptName?: string;
+  statements: string[];
+  syncAndReload?: boolean;
+  autoApply?: boolean;
+}
+
+export type KubeJsRecipeWriteResult = KubeJsInsertResult;
 
 export interface KubeJsLogError {
   bucket: KubeJsScriptBucket;
@@ -277,7 +289,13 @@ export interface Snapshot {
 
 export interface ReloadRequest {
   requestId: string;
-  scope: "CLIENT_ASSETS" | "SERVER_DATA";
+  scope: "CLIENT_ASSETS" | "SERVER_DATA" | "KUBEJS_SERVER" | "KUBEJS_CLIENT";
+}
+
+export interface BridgeCommandResult {
+  ok: boolean;
+  command: string;
+  output: string[];
 }
 
 export interface ReloadResult extends ReloadRequest {
@@ -314,6 +332,8 @@ export interface PendingChange {
 }
 
 export interface InspectorStatus {
+  restartRequired?: boolean;
+  applying?: boolean;
   connection: "offline" | "live";
   sample: boolean;
   snapshot: SnapshotMetadata;

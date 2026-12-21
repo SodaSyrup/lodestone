@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import type { WorkspaceConfig } from "@lodestone/protocol";
 import { classifyReloadScope } from "./reload-scope";
@@ -90,6 +90,38 @@ export function writeWorkspaceFile(workspace: WorkspaceConfig, path: unknown, co
   try {
     writeFileSync(temporary, content, { flag: "wx", mode: current.mode });
     renameSync(temporary, target);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+const overridePrefixes = [".pakku/overrides/", ".pakku/client-overrides/", "overrides/", "client-overrides/"];
+
+export function instanceRelativePath(path: string) {
+  const prefix = overridePrefixes.find((prefix) => path.startsWith(prefix));
+  return prefix ? path.slice(prefix.length) : path;
+}
+
+export function mirrorPackFileToInstance(workspace: WorkspaceConfig, path: string, destination?: string) {
+  if (!separatePack(workspace)) return;
+  const relativePath = destination ?? instanceRelativePath(path);
+  if (!destination && relativePath === path) return;
+
+  const source = filePath(workspace, path);
+  const target = filePath({ ...workspace, packPath: null }, relativePath);
+  if (source.target === target.target) return;
+  const sourceStats = lstatSync(source.target);
+  const targetStats = lstatSync(target.target, { throwIfNoEntry: false });
+  if (!sourceStats.isFile() || sourceStats.nlink !== 1 ||
+      (targetStats && (!targetStats.isFile() || targetStats.nlink !== 1))) {
+    throw new Error("Sync requires regular files without links.");
+  }
+
+  mkdirSync(dirname(target.target), { recursive: true });
+  const temporary = join(dirname(target.target), `.lodestone-${crypto.randomUUID()}.tmp`);
+  try {
+    copyFileSync(source.target, temporary, constants.COPYFILE_EXCL);
+    renameSync(temporary, target.target);
   } finally {
     rmSync(temporary, { force: true });
   }

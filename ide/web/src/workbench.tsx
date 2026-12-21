@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { EditAnywhereContext } from "./context-menu";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { BlockEntry, EmiStackGroup, ObliteratorConfig, RegistryEntry, RegistryKind, Snapshot } from "@lodestone/protocol";
 import { getJson } from "./compare";
 import { Slot, type SelectEntry, type VisualCatalog } from "./visuals";
@@ -72,6 +73,7 @@ export function Explorer({ snapshot, catalog, active, select, loading, error, ob
   snapshot?: Snapshot; catalog: VisualCatalog; active?: string; select: (kind: ExplorerKind, id: string, registry?: string) => void; loading: boolean; error: string;
 }) {
   const [filter, setFilter] = useState("");
+  const editAnywhere = useContext(EditAnywhereContext);
   const [groupItems, setGroupItems] = useState(false);
   const itemGroups = useMemo(() => {
     const membership = new Map<string, EmiStackGroup>();
@@ -136,6 +138,7 @@ export function Explorer({ snapshot, catalog, active, select, loading, error, ob
     const obliterated = kind === "items" && blacklisted.has(entry.id);
     return <button className={obliterated ? "tree-entry is-obliterated" : "tree-entry"} key={key} aria-current={key === active ? "true" : undefined}
       title={obliterated ? `${entry.id} · Obliterated` : "registry" in entry ? `${entry.id} · ${entry.registry}` : entry.id}
+      onContextMenu={kind === "items" ? (event) => editAnywhere?.openItemMenu(event, entry.id) : undefined}
       onClick={() => select(kind, entry.id, "registry" in entry ? entry.registry : undefined)}>
       {"defaultState" in entry ? <Icon name="blocks" /> : <EntryIcon kind={kind} entry={entry} catalog={catalog} />}
       <span>{entryName(entry.id)}{obliterated && <span className="obliterator-dot" aria-label="Obliterated" />}</span>

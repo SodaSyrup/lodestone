@@ -28,7 +28,7 @@ public final class LodestoneBridge {
     private LodestoneBridge() {
     }
 
-    record Client(Executor executor, Supplier<CompletableFuture<Void>> reload,
+    record Client(Executor executor, Supplier<CompletableFuture<Void>> reload, Runnable stop,
                   Function<ResourceLocation, byte[]> iconRenderer) {
     }
 
@@ -64,9 +64,9 @@ public final class LodestoneBridge {
     }
 
     public static synchronized void startClient(String loader, Path gameDirectory, Executor executor,
-                                                Supplier<CompletableFuture<Void>> reload,
+                                                Supplier<CompletableFuture<Void>> reload, Runnable stop,
                                                 Function<ResourceLocation, byte[]> iconRenderer) {
-        client = new Client(executor, reload, iconRenderer);
+        client = new Client(executor, reload, stop, iconRenderer);
         start(loader, gameDirectory);
     }
 

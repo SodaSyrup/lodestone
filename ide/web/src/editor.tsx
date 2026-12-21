@@ -1,6 +1,6 @@
 import { itemRuleLists, matchObliteratorItem, type ObliteratorState, type OpenObliterator } from "./obliterator";
 import { lazy, Suspense, useEffect, useState } from "react";
-import type { RegistryDetail, RegistryKind, ReloadScope, BlockEntry, KubeJsReference } from "@lodestone/protocol";
+import type { RecipeEntry, RegistryDetail, RegistryKind, ReloadScope, BlockEntry, KubeJsReference } from "@lodestone/protocol";
 import { CopyKubeJs, RecipeCard, Slot, type KubeJsAction, type SelectEntry, type VisualCatalog } from "./visuals";
 import { Icon, namespace, registryLabels } from "./workbench";
 
@@ -42,6 +42,7 @@ interface DetailProps {
   catalog: VisualCatalog;
   select: SelectEntry;
   onKubeJsAction?: KubeJsAction;
+  openRecipeWizard: (options: { initial?: RecipeEntry; outputItem?: string }) => void;
   obliterator: ObliteratorState;
 }
 
@@ -101,7 +102,7 @@ function ObliteratorReferences({ id, state, open }: { id: string; state: Obliter
   </section>;
 }
 
-export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, select, onKubeJsAction, obliterator }: DetailProps) {
+export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, select, onKubeJsAction, openRecipeWizard, obliterator }: DetailProps) {
   const recipe = "type" in entry ? entry : undefined;
   const item = "name" in entry ? entry : undefined;
   const tag = "entries" in entry ? entry : undefined;
@@ -119,11 +120,13 @@ export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, 
         <code>{entry.id}</code>
         {item && <ObliteratorBadges id={item.id} state={obliterator} />}
       </div>
-      {recipe && <CopyKubeJs key={recipe.id} id={recipe.id} onKubeJsAction={onKubeJsAction} />}
+      {recipe && <CopyKubeJs key={recipe.id} id={recipe.id} onKubeJsAction={onKubeJsAction}
+        onEdit={() => openRecipeWizard({ initial: recipe })} />}
       {tag?.registry === "minecraft:item" && onKubeJsAction && <button className="entry-kubejs-action" onClick={() => {
         const id = window.prompt("Item ID", tag.entries[0] ?? "minecraft:stone")?.trim();
         if (id) void onKubeJsAction({ action: "add_tag", id, tagId: tag.id });
       }}>Add Item in KubeJS</button>}
+      {item && <button className="entry-kubejs-action" onClick={() => openRecipeWizard({ outputItem: item.id })}>+ New Recipe</button>}
       {item && onKubeJsAction && <ObliteratorActions id={item.id} state={obliterator} />}
     </header>
     {item && onKubeJsAction && <div className="kubejs-actions item-kubejs-actions" role="group" aria-label="KubeJS actions">
@@ -155,6 +158,7 @@ export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, 
       {craftedBy.length
         ? <div className="recipe-list">{craftedBy.map((entryRecipe) =>
           <RecipeCard key={entryRecipe.id} recipe={entryRecipe} catalog={catalog} onSelect={select} onKubeJsAction={onKubeJsAction}
+          onEditRecipe={(initial) => openRecipeWizard({ initial })}
             onOpen={() => select("recipes", entryRecipe.id)} />)}</div>
         : <p>No crafting recipes produce this item.</p>}
     </section>}
@@ -162,6 +166,7 @@ export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, 
       <h2>Used In ({usedIn.length})</h2>
       <div className="recipe-list">{usedIn.map((entryRecipe) =>
         <RecipeCard key={entryRecipe.id} recipe={entryRecipe} catalog={catalog} onSelect={select} onKubeJsAction={onKubeJsAction}
+          onEditRecipe={(initial) => openRecipeWizard({ initial })}
           onOpen={() => select("recipes", entryRecipe.id)} />)}</div>
     </section>}
     {recipe && <RecipeCard recipe={recipe} catalog={catalog} onSelect={select} heading="Recipe layout" showCopy={false} />}
@@ -206,7 +211,7 @@ function KubeJsReferences({ id, revision, open }: { id: string; revision: string
   </section>;
 }
 
-export function Inspector({ detail: { entry, tags, recipes }, kind, catalog, select, onKubeJsAction, openKubeJsFile, kubeJsRevision, obliterator, openObliterator }: DetailProps & {
+export function Inspector({ detail: { entry, tags, recipes }, kind, catalog, select, onKubeJsAction, openRecipeWizard, openKubeJsFile, kubeJsRevision, obliterator, openObliterator }: DetailProps & {
   openObliterator: OpenObliterator;
   openKubeJsFile: (file: KubeJsFile) => void;
   kubeJsRevision: string;
@@ -238,12 +243,14 @@ export function Inspector({ detail: { entry, tags, recipes }, kind, catalog, sel
     <section className="inspector-section">
       <h2>Used In <span>{usedIn.length}</span></h2>
       {usedIn.map((recipe) => <RecipeCard key={recipe.id} recipe={recipe} catalog={catalog} onSelect={select} onKubeJsAction={onKubeJsAction}
+          onEditRecipe={(initial) => openRecipeWizard({ initial })}
         onOpen={() => select("recipes", recipe.id)} compact />)}
       {!usedIn.length && <p>No recipes.</p>}
     </section>
     {item && <section className="inspector-section">
       <h2>Crafted By <span>{craftedBy.length}</span></h2>
       {craftedBy.map((recipe) => <RecipeCard key={recipe.id} recipe={recipe} catalog={catalog} onSelect={select} onKubeJsAction={onKubeJsAction}
+          onEditRecipe={(initial) => openRecipeWizard({ initial })}
         onOpen={() => select("recipes", recipe.id)} compact />)}
       {!craftedBy.length && <p>No recipes.</p>}
     </section>}

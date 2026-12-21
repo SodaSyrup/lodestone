@@ -23,7 +23,7 @@ public final class NeoForgeClientEntrypoint {
     private void onFirstTick(ClientTickEvent.Post event) {
         Minecraft client = Minecraft.getInstance();
         LodestoneBridge.startClient("neoforge", client.gameDirectory.toPath(), client,
-                client::reloadResourcePacks, new BridgeItemIcons(client)::render);
+                client::reloadResourcePacks, client::stop, new BridgeItemIcons(client)::render);
         NeoForge.EVENT_BUS.unregister(firstTick);
     }
 }

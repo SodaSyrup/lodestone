@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import {
   BRIDGE_CONNECTION_FILE, PROTOCOL_VERSION,
-  type BridgeConnection, type BridgeEvent, type ReloadRequest, type Snapshot,
+  type BridgeCommandResult, type BridgeConnection, type BridgeEvent, type ReloadRequest, type Snapshot,
 } from "@lodestone/protocol";
 
 const AuthenticatedWebSocket = WebSocket as unknown as new (
@@ -111,7 +111,25 @@ export class BridgeClient {
     return new Response(response.body, { headers: { "Content-Type": type } });
   }
 
-  async reload(request: ReloadRequest) {
+  private async action<T>(path: string, body?: object): Promise<T> {
+    const response = await this.request(path, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? `Bridge request failed (${response.status}).`);
+    return result as T;
+  }
+
+  command(command: string): Promise<BridgeCommandResult> {
+    return this.action("/api/command", { command });
+  }
+
+  quit(): Promise<{ ok: boolean; message?: string }> {
+    return this.action("/api/quit");
+  }
+
+  async reload(scope: ReloadRequest["scope"]) {
+    const request: ReloadRequest = { requestId: crypto.randomUUID(), scope };
     const response = await this.request("/api/reload", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request),
     }, 120000);
