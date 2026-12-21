@@ -7,6 +7,7 @@ import com.mojang.serialization.JsonOps;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.RegistryOps;
@@ -14,11 +15,18 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.npc.VillagerTrades;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.Item.TooltipContext;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ProjectileWeaponItem;
+import net.minecraft.world.item.TieredItem;
 import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
+import net.minecraft.world.item.component.Tool;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
@@ -57,7 +65,8 @@ record BridgeSnapshot(BridgeSnapshot.Metadata metadata, List<BridgeSnapshot.Item
     record Metadata(String id, int protocolVersion, String capturedAt, String minecraftVersion, String loader) {
     }
 
-    record Item(String id, String name, int maxStackSize, String modId, List<String> tooltip) implements Entry {
+    record Item(String id, String name, int maxStackSize, String modId, List<String> tooltip,
+                JsonObject stats) implements Entry {
     }
 
     record Tag(String id, String registry, List<String> entries) implements Entry {
@@ -108,8 +117,65 @@ record BridgeSnapshot(BridgeSnapshot.Metadata metadata, List<BridgeSnapshot.Item
             var stack = entry.getValue().getDefaultInstance();
             String name = localized ? stack.getHoverName().getString() : entry.getValue().getDescriptionId();
             var tooltip = context == null ? null : tooltip(stack, context, player);
-            return new Item(id.toString(), name, stack.getMaxStackSize(), id.getNamespace(), tooltip);
+            return new Item(id.toString(), name, stack.getMaxStackSize(), id.getNamespace(), tooltip, itemStats(stack));
         }).sorted(Comparator.comparing(Item::id)).toList();
+    }
+
+    private static JsonObject itemStats(ItemStack stack) {
+        try {
+            var stats = new JsonObject();
+            int durability = stack.getMaxDamage();
+            if (durability > 0) stats.addProperty("maxDamage", durability);
+
+            var totals = new HashMap<String, Double>();
+            var modifiers = stack.getOrDefault(DataComponents.ATTRIBUTE_MODIFIERS, ItemAttributeModifiers.EMPTY);
+            for (var entry : modifiers.modifiers()) {
+                if (entry.modifier().operation() != AttributeModifier.Operation.ADD_VALUE) continue;
+                var attribute = entry.attribute();
+                String key;
+                if (attribute.equals(Attributes.ATTACK_DAMAGE)) key = "attackDamage";
+                else if (attribute.equals(Attributes.ATTACK_SPEED)) key = "attackSpeed";
+                else if (attribute.equals(Attributes.ARMOR)) key = "armor";
+                else if (attribute.equals(Attributes.ARMOR_TOUGHNESS)) key = "armorToughness";
+                else if (attribute.equals(Attributes.KNOCKBACK_RESISTANCE)) key = "knockbackResistance";
+                else continue;
+                totals.merge(key, entry.modifier().amount(), Double::sum);
+            }
+            totals.computeIfPresent("attackDamage", (key, damage) -> damage + 1.0);
+            totals.computeIfPresent("attackSpeed", (key, speed) -> speed + 4.0);
+            totals.forEach((key, value) -> stats.addProperty(key, roundStat(value)));
+
+            Tool tool = stack.get(DataComponents.TOOL);
+            if (tool != null) {
+                double speed = tool.rules().stream().mapToDouble(rule -> rule.speed().orElse(0f))
+                        .max().orElse(tool.defaultMiningSpeed());
+                if (speed > 1.0) stats.addProperty("miningSpeed", roundStat(speed));
+            }
+            if (!stats.has("maxDamage") && !stats.has("attackDamage") && !stats.has("armor")
+                    && !stats.has("armorToughness") && !stats.has("miningSpeed")) return null;
+
+            var item = stack.getItem();
+            int enchantmentValue = item.getEnchantmentValue();
+            if (enchantmentValue > 0) stats.addProperty("enchantmentValue", enchantmentValue);
+            if (item instanceof ArmorItem armor) {
+                switch (armor.getType()) {
+                    case HELMET -> stats.addProperty("equipmentSlot", "head");
+                    case CHESTPLATE -> stats.addProperty("equipmentSlot", "chest");
+                    case LEGGINGS -> stats.addProperty("equipmentSlot", "legs");
+                    case BOOTS -> stats.addProperty("equipmentSlot", "feet");
+                }
+            } else if (item instanceof TieredItem || item instanceof ProjectileWeaponItem
+                    || tool != null || stats.has("attackDamage")) {
+                stats.addProperty("equipmentSlot", "mainhand");
+            }
+            return stats;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static double roundStat(double value) {
+        return Math.round(value * 100.0) / 100.0;
     }
 
     private static List<String> tooltip(ItemStack stack, TooltipContext context,

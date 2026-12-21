@@ -1,5 +1,5 @@
 import { PROGRESSION_EXCLUDED_ITEMS, PROGRESSION_STAGES, type EquipmentProgressionResponse,
-  type EquipmentTierEntry, type ProgressionStage, type ProgressionDirection, type ProgressionEdge, type ProgressionGraph,
+  type ItemEntry, type EquipmentTierEntry, type ProgressionStage, type ProgressionDirection, type ProgressionEdge, type ProgressionGraph,
   type ProgressionMilestone, type RecipeIngredient, type RecipeEntry, type Snapshot } from "@lodestone/protocol";
 
 const stations: Record<string, string> = {
@@ -121,13 +121,65 @@ function craftingRoutes(snapshot: Snapshot) {
   return { items, outputs, depths, ingredientItems };
 }
 
-const materialStages = new Map<string, ProgressionStage>([
-  ["wooden", "Early Game"], ["stone", "Early Game"], ["leather", "Early Game"],
-  ["copper", "Late-Early Game"], ["iron", "Late-Early Game"], ["chainmail", "Late-Early Game"],
-  ["golden", "Early-Mid Game"], ["bronze", "Early-Mid Game"], ["brass", "Early-Mid Game"],
-  ["steel", "Early-Mid Game"], ["silver", "Early-Mid Game"],
-  ["diamond", "Mid Game"], ["turtle", "Mid Game"], ["netherite", "Early-Late Game"],
+const materialPower = new Map([
+  ["wooden", 10], ["stone", 20], ["leather", 12], ["copper", 25], ["iron", 42],
+  ["chainmail", 27], ["golden", 32], ["bronze", 34], ["brass", 34], ["steel", 40],
+  ["silver", 36], ["diamond", 72], ["turtle", 50], ["netherite", 90],
 ]);
+
+function aggregateStats(tier: EquipmentTierEntry, items: Map<string, ItemEntry>) {
+  const stat = (id?: string) => id ? items.get(id)?.stats : undefined;
+  const tools = Object.values(tier.tools).map(stat);
+  const armor = Object.values(tier.armor).map(stat);
+  const values = (numbers: (number | undefined)[]) => numbers.filter((n): n is number => Number.isFinite(n));
+  const sum = (numbers: number[]) => numbers.length ? numbers.reduce((a, b) => a + b) : undefined;
+  const toolLife = values(tools.map((s) => s?.maxDamage));
+  const armorLife = values(armor.map((s) => s?.maxDamage));
+  tier.stats = {
+    swordDamage: stat(tier.tools.sword)?.attackDamage,
+    axeDamage: stat(tier.tools.axe)?.attackDamage,
+    pickaxeSpeed: stat(tier.tools.pickaxe)?.miningSpeed,
+    toolDurability: toolLife.length ? Math.max(...toolLife) : undefined,
+    totalArmor: sum(values(armor.map((s) => s?.armor))),
+    totalToughness: sum(values(armor.map((s) => s?.armorToughness))),
+    armorDurability: armorLife.length ? sum(armorLife)! / armorLife.length : undefined,
+  };
+  tier.hasLiveStats = [...tools, ...armor].some((s) => s && Object.values(s).some(Number.isFinite));
+}
+
+const logLife = (life: number) => Math.log10(Math.max(0, life) + 1);
+function metrics(s: EquipmentTierEntry["stats"]) {
+  const life = s.toolDurability ?? s.armorDurability;
+  return [s.swordDamage, s.axeDamage, s.pickaxeSpeed,
+    s.totalArmor === undefined && s.totalToughness === undefined ? undefined : (s.totalArmor ?? 0) + 2 * (s.totalToughness ?? 0),
+    life === undefined ? undefined : logLife(life)];
+}
+
+// Interpolate between vanilla values. Reserve the ends of each scale for pack extremes.
+function powerScale(tiers: EquipmentTierEntry[]) {
+  const anchors = [
+    [4, 5, 6, 7, 8], [7, 8, 9, 9.5, 10], [2, 4, 6, 8, 9],
+    [5, 8, 15, 36, 44], [59, 131, 250, 1561, 2031].map(logLife),
+  ];
+  const points = [0, 10, 20, 42, 72, 90, 100];
+  const ranges = anchors.map((row, i) => {
+    const values = tiers.flatMap(({ stats }) => metrics(stats)[i] ?? []);
+    return [Math.min(0, ...values), ...row, Math.max(row[4] * 1.25, ...values)];
+  });
+  return (stats: EquipmentTierEntry["stats"]) => {
+    const weights = [4, stats.swordDamage === undefined ? 4 : 0.5, 3, 4, 1];
+    let total = 0, weight = 0;
+    metrics(stats).forEach((value, i) => {
+      if (value === undefined) return;
+      const scale = ranges[i];
+      const j = scale.findIndex((limit, index) => index > 0 && value <= limit);
+      const fraction = (value - scale[j - 1]) / (scale[j] - scale[j - 1]);
+      total += weights[i] * (points[j - 1] + fraction * (points[j] - points[j - 1]));
+      weight += weights[i];
+    });
+    return weight ? Math.round(total / weight) : undefined;
+  };
+}
 
 export function equipmentProgression(snapshot: Snapshot, stageOverrides: Readonly<Record<string, ProgressionStage>> = {}): EquipmentProgressionResponse {
   const { items, outputs, depths, ingredientItems } = craftingRoutes(snapshot);
@@ -137,10 +189,11 @@ export function equipmentProgression(snapshot: Snapshot, stageOverrides: Readonl
     if (!match) continue;
     const [, namespace, material, piece] = match;
     const tierId = `${namespace}:${material}`;
-    const tier = candidates.get(tierId) ?? {
+    const tier: EquipmentTierEntry = candidates.get(tierId) ?? {
       id: tierId, namespace,
       name: material.replace(/[_/-]+/g, " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase()),
-      stage: materialStages.get(material) ?? "Mid Game", tools: {}, armor: {}, upgradesFrom: [], craftingDepth: 0,
+      stage: "Mid Game", autoStage: "Mid Game", stageOverridden: false,
+      powerScore: 0, hasLiveStats: false, stats: {}, tools: {}, armor: {}, upgradesFrom: [], craftingDepth: 0,
     };
     switch (piece) {
       case "pickaxe": case "sword": case "axe": case "shovel": case "hoe":
@@ -159,7 +212,8 @@ export function equipmentProgression(snapshot: Snapshot, stageOverrides: Readonl
   const pieces = new Map<string, EquipmentTierEntry>();
   for (const tier of candidates.values()) {
     const ids = [...Object.values(tier.tools), ...Object.values(tier.armor)];
-    if (ids.length < 2 && tier.id !== "minecraft:turtle") continue;
+    aggregateStats(tier, items);
+    if (!tier.hasLiveStats && ids.length < 2 && tier.id !== "minecraft:turtle") continue;
     tiers.push(tier);
     for (const id of ids) pieces.set(id, tier);
     tier.craftingDepth = Math.max(...ids.map((id) => depths.get(id) ?? 0));
@@ -175,21 +229,25 @@ export function equipmentProgression(snapshot: Snapshot, stageOverrides: Readonl
     }
   }
 
-  const inferred = new Map<string, number>();
+  const score = powerScale(tiers);
   for (const tier of tiers) {
-    const material = tier.id.slice(tier.namespace.length + 1);
-    const known = materialStages.get(material);
+    const hint = materialPower.get(tier.id.slice(tier.namespace.length + 1));
     const depth = tier.craftingDepth;
-    const stage = known ? PROGRESSION_STAGES.indexOf(known) : depth === 0 ? 3 : Math.min(depth, 6);
-    inferred.set(tier.id, stage);
-  }
-  // Use the base tier's initial stage so cyclic recipes cannot raise each other's stage.
-  for (const tier of tiers) {
-    const material = tier.id.slice(tier.namespace.length + 1);
-    const stage = Math.min(6, Math.max(inferred.get(tier.id)!,
-      ...tier.upgradesFrom.map((id) => inferred.get(id)! + 1)));
-    tier.stage = stageOverrides[tier.id] ?? materialStages.get(material) ?? PROGRESSION_STAGES[stage];
+    const depthPower = Math.min(100, 10 + depth * 14);
+    tier.powerScore = score(tier.stats) ?? (hint === undefined ? depthPower : Math.round(hint * 0.9 + depthPower * 0.1));
+    tier.autoStage = PROGRESSION_STAGES[[15, 28, 42, 58, 72, 86, Infinity].findIndex((limit) => tier.powerScore < limit)];
+    tier.stageOverridden = stageOverrides[tier.id] != null;
+    tier.stage = stageOverrides[tier.id] ?? tier.autoStage;
     tier.upgradesFrom.sort();
+    const knownDepth = [...Object.values(tier.tools), ...Object.values(tier.armor)].every((id) => depths.has(id));
+    if (!tier.hasLiveStats || !knownDepth) continue;
+    if (tier.powerScore >= 65 && depth <= 1) {
+      tier.balanceFlag = "overpowered";
+      tier.balanceNote = "High stats for early crafting depth";
+    } else if (tier.powerScore <= 30 && depth >= 3) {
+      tier.balanceFlag = "underpowered";
+      tier.balanceNote = "Low stats for deep crafting chain";
+    }
   }
   tiers.sort((a, b) => PROGRESSION_STAGES.indexOf(a.stage) - PROGRESSION_STAGES.indexOf(b.stage) ||
     a.craftingDepth - b.craftingDepth || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));

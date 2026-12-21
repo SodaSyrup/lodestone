@@ -94,7 +94,20 @@ export interface SnapshotMetadata {
   parentSnapshotId?: string | null;
 }
 
+export interface ItemStats {
+  maxDamage?: number;
+  attackDamage?: number;
+  attackSpeed?: number;
+  armor?: number;
+  armorToughness?: number;
+  knockbackResistance?: number;
+  miningSpeed?: number;
+  enchantmentValue?: number;
+  equipmentSlot?: "head" | "chest" | "legs" | "feet" | "mainhand" | "offhand";
+}
+
 export interface ItemEntry {
+  stats?: ItemStats;
   id: string;
   name: string;
   maxStackSize: number;
@@ -655,6 +668,21 @@ export interface EquipmentTierEntry {
   name: string;
   namespace: string;
   stage: ProgressionStage;
+  autoStage: ProgressionStage;
+  stageOverridden: boolean;
+  powerScore: number;
+  hasLiveStats: boolean;
+  stats: {
+    swordDamage?: number;
+    axeDamage?: number;
+    pickaxeSpeed?: number;
+    toolDurability?: number;
+    totalArmor?: number;
+    totalToughness?: number;
+    armorDurability?: number;
+  };
+  balanceFlag?: "overpowered" | "underpowered";
+  balanceNote?: string;
   tools: Partial<Record<"pickaxe" | "sword" | "axe" | "shovel" | "hoe", string>>;
   armor: Partial<Record<"helmet" | "chestplate" | "leggings" | "boots", string>>;
   upgradesFrom: string[];

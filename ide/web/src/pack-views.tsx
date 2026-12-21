@@ -400,11 +400,11 @@ export function ModsSidebar({ entries, error, icons, activeId, open, pakku }: {
   </>;
 }
 
-const progressionModes = ["Crafting Tree", "7 Stages", "Tools & Armor"] as const;
+const progressionModes = ["Progression & Gear", "Crafting Tree"] as const;
 
 export function useProgression(scope: string, revision: number, enabled: boolean, canvasOpen: boolean) {
   const [selection, setSelection] = useState<{ scope: string; id: string | null }>();
-  const [mode, setMode] = useState<(typeof progressionModes)[number]>("Crafting Tree");
+  const [mode, setMode] = useState<(typeof progressionModes)[number]>("Progression & Gear");
   const [direction, setDirection] = useState<ProgressionDirection>("requirements");
   const [depth, setDepth] = useState(3);
   const [refresh, setRefresh] = useState(0);
@@ -420,7 +420,7 @@ export function useProgression(scope: string, revision: number, enabled: boolean
   const focused = usePackData<ProgressionGraph>(`/api/progression?${params}`, revision, scope, canvasOpen && customView && mode === "Crafting Tree", refresh);
   const view = customView ? focused : overview;
 
-  async function saveProgression(path: string, change: ProgressionMilestoneChange | { tierId: string; stage: ProgressionStage }) {
+  async function saveProgression(path: string, change: ProgressionMilestoneChange | { tierId: string; stage: ProgressionStage | null }) {
     setPending(true);
     setSaveError(undefined);
     try {
@@ -438,8 +438,8 @@ export function useProgression(scope: string, revision: number, enabled: boolean
   return { overview, equipment, mode, setMode, ...view, focus: focus ?? view.data?.focus ?? overview.data?.focus ?? null,
     setFocus: (id: string | null) => setSelection({ scope, id }), direction, setDirection, depth, setDepth, pending,
     save: (change: ProgressionMilestoneChange) => saveProgression("/api/progression/milestones", change),
-    saveEquipment: (tierId: string, stage: ProgressionStage) =>
-      saveProgression("/api/progression/equipment-stage", { tierId, stage }),
+    saveEquipment: (tierId: string, stage: ProgressionStage | null) =>
+      saveProgression("/api/progression/stage", { tierId, stage }),
     saveError: saveError?.scope === scope ? saveError.message : undefined };
 }
 
@@ -775,119 +775,146 @@ const directions: { value: ProgressionDirection; label: string }[] = [
 const toolPieces = ["pickaxe", "sword", "axe", "shovel", "hoe"] as const;
 const armorPieces = ["helmet", "chestplate", "leggings", "boots"] as const;
 
-function EquipmentCard({ tier, names, catalog, state, jump, compact, obliterator }: {
-  obliterator: ObliteratorState;
-  tier: EquipmentTierEntry;
-  names: Map<string, string>;
-  catalog: VisualCatalog;
-  state: ProgressionState;
-  jump: (id: string) => void;
-  compact: boolean;
-}) {
-  function slots(ids: (string | undefined)[]) {
-    return ids.map((id, index) => {
-      const obliterated = id && matchObliteratorItem(id, obliterator.summary?.config).blacklisted.length > 0;
-      return <Slot key={index} catalog={catalog} ingredient={id ? { item: id } : null}
-        status={obliterated ? "Obliterated" : undefined} onSelect={id ? (_, itemId) => jump(itemId) : undefined} />;
-    });
-  }
-
-  return <article className={compact ? "equipment-card equipment-compact" : "equipment-card"}>
-    <header>
-      <h4>{tier.name}</h4>
-      <div className="pack-chips">
-        <span>{tier.namespace}</span>
-        {!compact && tier.upgradesFrom.map((id) => <span key={id}>Upgrades from {names.get(id) ?? id}</span>)}
-      </div>
-    </header>
-    {compact ? <div className="equipment-slots">
-      {slots([...Object.values(tier.tools), ...Object.values(tier.armor)])}
-    </div> : <>
-      <div className="equipment-row"><span>Tools</span><div className="equipment-slots">
-        {slots(toolPieces.map((piece) => tier.tools[piece]))}
-      </div></div>
-      <div className="equipment-row"><span>Armor</span><div className="equipment-slots">
-        {slots(armorPieces.map((piece) => tier.armor[piece]))}
-      </div></div>
-    </>}
-    <label className="equipment-stage">Stage
-      <StageSelect label={`${tier.name} stage`} stage={tier.stage} disabled={state.pending}
-        change={(stage) => void state.saveEquipment(tier.id, stage)} />
-    </label>
-  </article>;
+function gearIds(tier: EquipmentTierEntry) {
+  return [...toolPieces.map((piece) => tier.tools[piece]), ...armorPieces.map((piece) => tier.armor[piece])]
+    .filter((id): id is string => !!id);
 }
 
-function ProgressionStages({ state, catalog, jump, obliterator, hiddenTiers }: {
-  hiddenTiers: Set<string>;
-  obliterator: ObliteratorState;
-  state: ProgressionState;
-  catalog: VisualCatalog;
-  jump: (id: string) => void;
+const durability = ({ stats }: EquipmentTierEntry) => stats.toolDurability ?? stats.armorDurability;
+const gearSorts: Record<string, (tier: EquipmentTierEntry) => number | undefined> = {
+  "Power Score": (tier) => tier.powerScore,
+  Stage: (tier) => -PROGRESSION_STAGES.indexOf(tier.stage),
+  "Sword DMG": (tier) => tier.stats.swordDamage,
+  "Total Armor": (tier) => tier.stats.totalArmor,
+  "Mining Speed": (tier) => tier.stats.pickaxeSpeed,
+  Durability: durability,
+  "Crafting Depth": (tier) => tier.craftingDepth,
+};
+
+function BalanceBadge({ tier }: { tier: EquipmentTierEntry }) {
+  return tier.balanceFlag && <span className={`gear-alert ${tier.balanceFlag}`} title={tier.balanceNote}>
+    {tier.balanceFlag === "overpowered" ? "OP" : "Weak"}
+  </span>;
+}
+
+function StatBar({ value, max, decimal, toughness }: {
+  value?: number; max: number; decimal?: boolean; toughness?: number;
 }) {
+  if (value === undefined) return <td className="gear-missing"> – </td>;
+  return <td><span className="gear-value">{decimal ? value.toFixed(1) : Number(value.toFixed(2))}
+    {!!toughness && <small title="Armor toughness"> +{toughness}</small>}</span>
+    <div className="gear-bar"><div style={{ width: Math.max(0, value / max * 100) + "%" }} /></div>
+  </td>;
+}
+
+function GearView({ state, catalog, jump, obliterator, hideObliterated, toggleObliterated, canEdit }: {
+  state: ProgressionState; catalog: VisualCatalog; jump: (id: string) => void; obliterator: ObliteratorState;
+  hideObliterated: boolean; toggleObliterated: () => void; canEdit: boolean;
+}) {
+  const [filter, setFilter] = useState("");
+  const [sort, setSort] = useState("Power Score");
+  const [outliers, setOutliers] = useState(false);
+  const [stage, setStage] = useState<ProgressionStage>();
   const { data: equipment, error } = state.equipment;
-  const { data: overview } = state.overview;
-  const board = state.mode === "7 Stages";
-  if (error || (board && state.overview.error)) {
-    return <p className="graph-message pack-error" role="alert">{error ?? state.overview.error}</p>;
-  }
-  if (!equipment || (board && !overview)) return <p className="graph-message" role="status">Loading progression…</p>;
-  const names = new Map(equipment.tiers.map((tier) => [tier.id, tier.name]));
-  const stations = new Map(overview?.nodes.map(({ item, workstation }) => [item.id, workstation]));
-  return <div className={board ? "stage-board" : "equipment-ladder"}>
-    {!board && equipment.tiers.every((tier) => hiddenTiers.has(tier.id)) && <p>No tools or armor tiers found.</p>}
-    {equipment.stages.map((stage) => {
-      const tiers = equipment.tiers.filter((tier) => tier.stage === stage && !hiddenTiers.has(tier.id));
-      const milestones = overview?.milestones.filter((entry) => milestoneStage(entry) === stage) ?? [];
-      if (!board && !tiers.length) return null;
-      const cards = tiers.map((tier) => <EquipmentCard key={tier.id} tier={tier} names={names} catalog={catalog}
-        state={state} jump={jump} compact={board} obliterator={obliterator} />);
-      return <section className="stage-group" key={stage}>
-        <header><h3>{stage}</h3>
-          <small>{tiers.length} {tiers.length === 1 ? "tier" : "tiers"}
-            {board && ` · ${milestones.length} ${milestones.length === 1 ? "pinned item" : "pinned items"}`}
-          </small>
-        </header>
-        {board ? <>
-          <div className="stage-section"><h4>Gear Tiers</h4>
-            {cards.length ? cards : <p>No gear tiers</p>}
-          </div>
-          <div className="stage-section"><h4>Pinned Milestones</h4>
-            {milestones.map((milestone) => {
-              const { itemId } = milestone;
-              const item = catalog.items.get(itemId);
-              const station = stations.get(itemId);
-              return <article className="equipment-card" key={itemId}>
-                <div className="stage-milestone-title">
-                  {item ? <button className="progression-result" title={itemId} onClick={() => jump(itemId)}>
-                    <ProgressionIcon item={item} /><strong>{item.name}</strong>
-                  </button> : <strong className="milestone-missing">{itemId}</strong>}
-                  <button type="button" aria-label={`Unpin ${item?.name ?? itemId}`} disabled={state.pending}
-                    onClick={() => void state.save({ action: "unpin", itemId })}>×</button>
-                </div>
-                {station && <div className="pack-chips"><span>{station}</span></div>}
-                <StageSelect label={`${item?.name ?? itemId} stage`} stage={stage} disabled={state.pending || !item}
-                  change={(stage) => void state.save({ ...milestone, action: "pin", stage })} />
-              </article>;
-            })}
-            <p>Pin an item from the Progression sidebar.</p>
-          </div>
-        </> : <div className="equipment-grid">{cards}</div>}
-      </section>;
-    })}
-  </div>;
+  if (error) return <p className="graph-message pack-error" role="alert">{error}</p>;
+  if (!equipment) return <p className="graph-message" role="status">Loading progression…</p>;
+  const { tiers } = equipment;
+  const config = obliterator.summary?.config;
+  const rules = (id: string) => matchObliteratorItem(id, config).blacklisted;
+  const names = new Map(tiers.map((tier) => [tier.id, tier.name]));
+  const query = filter.trim().toLowerCase();
+  const hasFlags = tiers.some((tier) => tier.balanceFlag);
+  const visible = tiers.filter((tier) => {
+    if (hasFlags && outliers && !tier.balanceFlag) return false;
+    const ids = gearIds(tier);
+    if (hideObliterated && ids.every((id) => rules(id).length)) return false;
+    return !query || [tier.name, tier.id, ...ids, ...ids.map((id) => catalog.items.get(id)?.name)]
+      .some((value) => value?.toLowerCase().includes(query));
+  });
+  const rank = gearSorts[sort];
+  const rows = visible.filter((tier) => !stage || tier.stage === stage)
+    .sort((a, b) => (rank(b) ?? -Infinity) - (rank(a) ?? -Infinity) || b.powerScore - a.powerScore);
+  const max = (key: string) => Math.max(1, ...tiers.map((tier) => gearSorts[key](tier) ?? 0));
+  const sword = max("Sword DMG"), mining = max("Mining Speed"), armor = max("Total Armor"), life = max("Durability");
+  const warning = obliterator.error ?? obliterator.summary?.parseError ?? state.overview.error;
+  return <>
+    <div className="progression-toolbar gear-controls">
+      <input type="search" aria-label="Filter gear" placeholder="Filter tiers, mods, or items..." value={filter}
+        onChange={(event) => setFilter(event.target.value)} />
+      <label>Sort by <select value={sort} onChange={(event) => setSort(event.target.value)}>
+        {Object.keys(gearSorts).map((key) => <option key={key}>{key}</option>)}
+      </select></label>
+      {hasFlags && <button className="obliterator-filter" aria-pressed={outliers}
+        onClick={() => setOutliers(!outliers)}>Outliers Only</button>}
+      <button className="obliterator-filter" aria-pressed={hideObliterated} onClick={toggleObliterated}>Hide Obliterated</button>
+      <small>{tiers.some((tier) => tier.hasLiveStats) ? "Auto-ranked from live Minecraft stats" : "Connect Live Bridge for real in-game stats"}</small>
+    </div>
+    {warning && <p className="pack-error" role="alert">{warning}</p>}
+    <div className="gear-scroll">
+      <div className="gear-strip">{equipment.stages.map((name) => {
+        const group = visible.filter((tier) => tier.stage === name);
+        const pins = state.overview.data?.milestones.filter((entry) => milestoneStage(entry) === name);
+        return <section key={name}>
+          <button className="gear-column" aria-pressed={stage === name} onClick={() => setStage(stage === name ? undefined : name)}>
+            <strong>{name}</strong>
+            {group.map((tier) => <span key={tier.id} title={tier.id}>{tier.name} <BalanceBadge tier={tier} /></span>)}
+          </button>
+          {pins?.map(({ itemId }) => {
+            const item = catalog.items.get(itemId);
+            return <button key={itemId} className="gear-pin" title={itemId} disabled={!item} onClick={() => jump(itemId)}>
+              {item && <ProgressionIcon item={item} />}{item?.name ?? itemId}
+            </button>;
+          })}
+        </section>;
+      })}</div>
+      <table className="gear-table">
+        <thead><tr>{["Tier", "Gear Pieces", "Power", "Sword DMG", "Mining", "Armor", "Durability", "Tier Action"]
+          .map((label) => <th key={label}>{label}</th>)}</tr></thead>
+        <tbody>{rows.map((tier) => {
+          const ids = gearIds(tier);
+          const disabled = ids.every((id) => rules(id).length);
+          const pattern = disabled && ids.some((id) => rules(id).some((rule) => rule.startsWith("!")));
+          const { stats } = tier;
+          return <tr key={tier.id}>
+            <td><strong>{tier.name}</strong> <BalanceBadge tier={tier} />
+              <small>{tier.namespace} · Depth {tier.craftingDepth}{!tier.hasLiveStats && " · Estimated"}</small>
+              {tier.upgradesFrom.map((id) => <small key={id}>← {names.get(id) ?? id}</small>)}
+              <div className="gear-stage">
+                <StageSelect label={tier.name + " stage"} stage={tier.stage} disabled={state.pending}
+                  change={(value) => void state.saveEquipment(tier.id, value)} />
+                {tier.stageOverridden ? <button disabled={state.pending} title={"Reset to " + tier.autoStage}
+                  onClick={() => void state.saveEquipment(tier.id, null)}>Auto</button> : <span>Auto</span>}
+              </div>
+            </td>
+            <td><div className="gear-slots">{ids.map((id) => <Slot key={id} catalog={catalog} ingredient={{ item: id }}
+              status={rules(id).length ? "Obliterated" : undefined} onSelect={() => jump(id)} />)}</div></td>
+            <StatBar value={tier.powerScore} max={100} />
+            <StatBar value={stats.swordDamage} max={sword} decimal />
+            <StatBar value={stats.pickaxeSpeed} max={mining} decimal />
+            <StatBar value={stats.totalArmor} max={armor} toughness={stats.totalToughness} />
+            <StatBar value={durability(tier)} max={life} />
+            <td><button disabled={!canEdit || !config || !!obliterator.summary?.parseError || obliterator.busy || pattern}
+              title={pattern ? "Edit the matching pattern in Item Obliterator." : undefined}
+              onClick={() => {
+                if (!config) return;
+                const current = config.blacklisted_items;
+                const blacklisted_items = disabled ? current.filter((id) => !ids.includes(id)) :
+                  [...current, ...ids.filter((id) => !rules(id).length)];
+                void obliterator.save({ blacklisted_items });
+              }}>{disabled ? "Restore" : "Obliterate Tier"}</button></td>
+          </tr>;
+        })}</tbody>
+      </table>
+      {!rows.length && <p className="graph-message">No matching gear tiers.</p>}
+    </div>
+  </>;
 }
 
-export function Progression({ state, catalog, select, obliterator, hideObliterated, toggleObliterated }: {
-  hideObliterated: boolean; toggleObliterated: () => void;
+export function Progression({ canEdit, state, catalog, select, obliterator, hideObliterated, toggleObliterated }: {
+  canEdit: boolean; hideObliterated: boolean; toggleObliterated: () => void;
   state: ProgressionState; catalog: VisualCatalog; select: SelectEntry; obliterator: ObliteratorState;
 }) {
   const [editItem, setEditItem] = useState<string>();
-  const obliteratedTiers = new Set(state.equipment.data?.tiers.filter((tier) => {
-    const ids = [...Object.values(tier.tools), ...Object.values(tier.armor)].filter(Boolean);
-    return ids.length > 0 && ids.every((id) =>
-      matchObliteratorItem(id, obliterator.summary?.config).blacklisted.length > 0);
-  }).map(({ id }) => id));
-  const hiddenTiers = state.mode === "Tools & Armor" && hideObliterated ? obliteratedTiers : new Set<string>();
   const graph = state.data;
   const item = state.focus ? catalog.items.get(state.focus) ?? graph?.nodes.find((node) => node.item.id === graph.focus)?.item : undefined;
   const milestones = new Map(state.overview.data?.milestones.map((entry) => [entry.itemId, entry]));
@@ -905,13 +932,10 @@ export function Progression({ state, catalog, select, obliterator, hideObliterat
         {progressionModes.map((mode) => <button key={mode} type="button" aria-pressed={state.mode === mode}
           onClick={() => state.setMode(mode)}>{mode}</button>)}
       </div>
-      {state.mode === "Tools & Armor" &&
-        <button className="obliterator-filter" aria-pressed={hideObliterated} onClick={toggleObliterated}>
-          Hide Obliterated{hiddenTiers.size > 0 && ` (${hiddenTiers.size})`}
-        </button>}
     </div>
     {state.saveError && <p className="graph-message pack-error" role="alert">{state.saveError}</p>}
-    {state.mode !== "Crafting Tree" ? <ProgressionStages state={state} catalog={catalog} jump={jump} obliterator={obliterator} hiddenTiers={hiddenTiers} /> : <>
+    {state.mode !== "Crafting Tree" ? <GearView state={state} catalog={catalog} jump={jump} obliterator={obliterator}
+      canEdit={canEdit} hideObliterated={hideObliterated} toggleObliterated={toggleObliterated} /> : <>
       <header className="progression-toolbar">
         <div className="progression-title">
           {item && <ProgressionIcon item={item} />}

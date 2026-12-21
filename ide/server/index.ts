@@ -725,7 +725,7 @@ async function post(request: Request, path: string) {
   if (path === "/api/prism/instances/install-bridge") {
     return Response.json(installBridgeToInstance(workspace.prismRoot, body.dir));
   }
-  if (path === "/api/progression/equipment-stage") {
+  if (path === "/api/progression/stage" || path === "/api/progression/equipment-stage") {
     const snapshot = activeSnapshot();
     const root = workspaceRoot(workspace);
     const equipment = equipmentProgression(snapshot, loadEquipmentStages(root));

@@ -350,54 +350,63 @@
 }
 
 .progression-modes { padding-block: 8px; }
-.stage-board, .equipment-ladder {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 14px;
+.gear-controls { gap: 8px; }
+.gear-controls input { flex: 1 1 200px; min-width: 0; }
+.gear-controls small, .gear-table small, .gear-missing { color: var(--muted); }
+.gear-controls button[aria-pressed="true"], .gear-column[aria-pressed="true"] {
+  border-color: var(--diamond);
+  background: var(--diamond-well);
 }
-.stage-board {
+.gear-scroll { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
+.gear-strip {
   display: grid;
-  grid-template-columns: repeat(7, 248px);
-  align-items: start;
-  gap: 12px;
+  grid-template-columns: repeat(7, minmax(116px, 1fr));
+  min-width: 848px;
+  max-height: 32vh;
+  overflow-y: auto;
+  gap: 6px;
+  margin-bottom: 14px;
 }
-.stage-group { display: grid; gap: 12px; min-width: 0; }
-.stage-board .stage-group {
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
-}
-.stage-group > header {
-  display: grid;
-  gap: 3px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--line);
-}
-.stage-group h3 { font-size: 15px; }
-.stage-group h4 { font-size: 13px; overflow-wrap: anywhere; }
-.stage-group small, .stage-section p, .equipment-row > span, .equipment-stage { color: var(--muted); }
-.stage-section { display: grid; gap: 6px; }
-.stage-section + .stage-section { padding-top: 10px; border-top: 1px solid var(--line); }
-.stage-section p { font-size: 12px; }
-.equipment-ladder { display: grid; align-content: start; gap: 20px; }
-.equipment-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 10px; }
-.equipment-card {
-  display: grid;
-  align-content: start;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px;
+.gear-strip section { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.gear-column, .gear-pin {
+  display: flex;
+  gap: 4px;
+  padding: 6px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--panel);
+  font-size: 11px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
-.stage-board .equipment-card { padding: 7px; background: var(--canvas); }
-.equipment-card > header { display: grid; gap: 4px; }
-.equipment-row { display: grid; grid-template-columns: 39px minmax(0, 1fr); align-items: center; gap: 6px; }
-.equipment-slots { display: flex; flex-wrap: wrap; gap: 2px; }
-.equipment-compact .slot { --slot: 21px; }
-.equipment-stage { display: flex; align-items: center; gap: 8px; }
-.equipment-stage select { flex: 1; min-width: 0; }
-.stage-milestone-title { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+.gear-column { flex: 1; flex-direction: column; align-items: stretch; justify-content: flex-start; }
+.gear-column strong { padding: 3px 2px 6px; }
+.gear-column > span { padding: 4px 6px; border-radius: 4px; background: var(--canvas); }
+.gear-pin { align-items: center; color: var(--diamond); }
+.gear-pin .progression-icon { width: 18px; height: 18px; flex-shrink: 0; }
+.gear-alert {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--diamond-well);
+  color: var(--diamond);
+  font-size: 10px;
+  font-weight: 700;
+}
+.gear-alert.overpowered { color: #ffca72; background: #422e17; }
+.gear-table { width: 100%; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.gear-table th, .gear-table td { padding: 9px 8px; text-align: left; border-bottom: 1px solid var(--line); }
+.gear-table th { position: sticky; top: -12px; z-index: 2; background: var(--panel); white-space: nowrap; }
+.gear-table tr:hover td { background: var(--panel); }
+.gear-table td:first-child { max-width: 240px; overflow-wrap: anywhere; }
+.gear-table td > small { display: block; margin-top: 3px; }
+.gear-table button, .gear-table select { padding: 4px 6px; border-radius: 5px; font-size: 11px; }
+.gear-stage { display: flex; align-items: center; gap: 5px; margin-top: 5px; }
+.gear-stage select { border-radius: 12px; }
+.gear-stage span { font-size: 10px; color: var(--diamond); }
+.gear-slots { display: flex; flex-wrap: wrap; gap: 2px; min-width: 130px; }
+.gear-slots .slot { --slot: 24px; padding: 0; }
+.gear-value { white-space: nowrap; }
+.gear-bar { min-width: 52px; height: 4px; margin-top: 5px; background: var(--line); border-radius: 2px; }
+.gear-bar div { height: 100%; background: var(--diamond); border-radius: inherit; }

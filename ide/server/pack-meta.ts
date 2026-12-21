@@ -48,11 +48,13 @@ export function loadEquipmentStages(packPath: string | null): Record<string, Pro
 
 export function saveEquipmentStage(packPath: string | null, value: unknown, hasTier: (id: string) => boolean) {
   const { tierId, stage } = object(value);
-  if (typeof tierId !== "string" || !isEquipmentTierId(tierId) || !isStage(stage) || !hasTier(tierId)) {
+  if (typeof tierId !== "string" || !isEquipmentTierId(tierId) || (stage !== null && !isStage(stage)) || !hasTier(tierId)) {
     throw new Error("Choose an equipment tier and a valid stage.");
   }
   const path = pathFor(packPath);
-  const equipmentStages = { ...loadEquipmentStages(packPath), [tierId]: stage };
+  const equipmentStages = loadEquipmentStages(packPath);
+  if (stage === null) delete equipmentStages[tierId];
+  else equipmentStages[tierId] = stage;
   writeJson(path, { ...object(readJson(path)), equipmentStages });
 }
 
