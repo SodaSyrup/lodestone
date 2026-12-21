@@ -507,12 +507,52 @@ export interface ModAuditEntry {
   referencedByRegistries: number;
 }
 
+export type ProgressionDirection = "requirements" | "unlocks" | "both";
+
+export const PROGRESSION_STAGES = [
+  "Early Game", "Late-Early Game", "Early-Mid Game", "Mid Game",
+  "Late-Mid Game", "Early-Late Game", "Late Game",
+] as const;
+
+export type ProgressionStage = (typeof PROGRESSION_STAGES)[number];
+
+export interface EquipmentTierEntry {
+  id: string;
+  name: string;
+  namespace: string;
+  stage: ProgressionStage;
+  tools: Partial<Record<"pickaxe" | "sword" | "axe" | "shovel" | "hoe", string>>;
+  armor: Partial<Record<"helmet" | "chestplate" | "leggings" | "boots", string>>;
+  upgradesFrom: string[];
+  craftingDepth: number;
+}
+
+export interface EquipmentProgressionResponse {
+  stages: readonly ProgressionStage[];
+  tiers: EquipmentTierEntry[];
+}
+
+export interface ProgressionMilestone {
+  itemId: string;
+  tierName: string;
+  stage?: ProgressionStage;
+  order: number;
+}
+
+export type ProgressionMilestoneChange =
+  | ({ action: "pin" } & ProgressionMilestone)
+  | { action: "unpin"; itemId: string };
+
+export const PROGRESSION_EXCLUDED_ITEMS: ReadonlySet<string> = new Set([
+  "minecraft:air", "minecraft:cave_air", "minecraft:void_air",
+]);
+
 export interface ProgressionNode {
   item: ItemEntry;
   depth: number | null;
-  workstations: string[];
+  workstation: string | null;
+  alternateRecipeCount: number;
   bypassRecipes: string[];
-  deadEnd: boolean;
   unobtainable: boolean;
 }
 
@@ -522,10 +562,13 @@ export interface ProgressionEdge {
   recipeId: string;
   recipeType: string;
   workstation: string;
-  alternative: boolean;
 }
 
 export interface ProgressionGraph {
+  focus: string | null;
+  milestones: ProgressionMilestone[];
+  suggested: ItemEntry[];
+  issues: ItemEntry[];
   nodes: ProgressionNode[];
   edges: ProgressionEdge[];
 }

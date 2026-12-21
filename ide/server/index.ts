@@ -1,6 +1,8 @@
 import { mkdirSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
-import type { CreateVersionResult, InspectorEvent, InspectorStatus, ReleaseVersionRequest, ReleaseVersionResult, ReloadRequest, RunConfig, RunConfigExecutionResult, WorkspaceConfig } from "@lodestone/protocol";
+import { PROGRESSION_EXCLUDED_ITEMS, type CreateVersionResult, type InspectorEvent, type InspectorStatus,
+  type ReleaseVersionRequest, type ReleaseVersionResult, type ReloadRequest, type RunConfig,
+  type RunConfigExecutionResult, type WorkspaceConfig } from "@lodestone/protocol";
 import { sampleChanges, sampleMods, sampleSnapshots } from "./sample";
 import { browsePath } from "./browse";
 import { BridgeClient } from "./bridge-client";
@@ -11,9 +13,9 @@ import { dataDir, object, readJson, string, writeJson } from "./local-json";
 import { createPrismInstance, installBridgeToInstance, listPrismInstances, PrismNotFound, updatePrismInstance, validGroup } from "./prism";
 import { pakkuSummary, preparePakkuVersion, syncOverrides, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
 import { cachedPlatformUpdates, checkPlatformUpdates, getModrinthIcons, getModrinthProject, searchModrinth } from "./platforms";
-import { loadNotes, saveNote } from "./pack-meta";
+import { loadEquipmentStages, loadMilestones, loadNotes, saveEquipmentStage, saveMilestone, saveNote } from "./pack-meta";
 import { modAudit } from "./audit";
-import { progression } from "./progression";
+import { equipmentProgression, progression } from "./progression";
 import { fileReloadScope, readWorkspaceFile, separatePack, workspaceRoot, writeWorkspaceFile } from "./files";
 import { WorkspaceWatcher } from "./watcher";
 import { analyzeOverlay, reconcileOverlay } from "./overlay";
@@ -417,6 +419,16 @@ async function post(request: Request, path: string) {
   if (path === "/api/prism/instances/install-bridge") {
     return Response.json(installBridgeToInstance(workspace.prismRoot, body.dir));
   }
+  if (path === "/api/progression/equipment-stage") {
+    const snapshot = activeSnapshot();
+    const root = workspaceRoot(workspace);
+    const equipment = equipmentProgression(snapshot, loadEquipmentStages(root));
+    saveEquipmentStage(root, body, (id) => equipment.tiers.some((tier) => tier.id === id));
+    return Response.json({ saved: true });
+  }
+  if (path === "/api/progression/milestones") {
+    return Response.json(saveMilestone(workspaceRoot(workspace), body, (id) => store.list("items").some((item) => item.id === id)));
+  }
   if (path === "/api/notes") return Response.json(saveNote(workspace.packPath, body));
   if (path === "/api/versions/release") {
     const config = workspace;
@@ -592,7 +604,23 @@ const server = Bun.serve({
       if (url.pathname === "/api/mods/audit") return Response.json(modAudit(
         activeSnapshot(), pakkuSummary(workspace.packPath ?? workspace.instancePath), loadNotes(workspace.packPath),
       ));
-      if (url.pathname === "/api/progression") return Response.json(progression(activeSnapshot()));
+      if (url.pathname === "/api/progression/equipment") {
+        return Response.json(equipmentProgression(activeSnapshot(), loadEquipmentStages(workspaceRoot(workspace))));
+      }
+      if (url.pathname === "/api/progression") {
+        const focus = url.searchParams.get("focus") ?? undefined;
+        const depth = readInteger(url, "depth", 3, 1, 5);
+        const direction = url.searchParams.get("direction") ?? "requirements";
+        if (!depth || (direction !== "requirements" && direction !== "unlocks" && direction !== "both")) {
+          return failure("Use a depth from 1 to 5 and a valid direction.");
+        }
+        const snapshot = activeSnapshot();
+        if (focus !== undefined && (!snapshot.items.some(({ id }) => id === focus) ||
+            PROGRESSION_EXCLUDED_ITEMS.has(focus))) {
+          return failure("Item not found in progression.", 404);
+        }
+        return Response.json(progression(snapshot, loadMilestones(workspaceRoot(workspace)), { focus, depth, direction }));
+      }
     } catch (error) {
       return failure(error instanceof Error ? error.message : "Could not read workspace data.");
     }

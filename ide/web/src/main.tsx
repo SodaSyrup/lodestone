@@ -9,7 +9,7 @@ import { Inspector, JsonPane, Scope, VisualEditor, editorModes, type EditorMode 
 import { AssetRevision, makeCatalog } from "./visuals";
 import { Explorer, Icon, QuickOpen, SearchPane, entryKey, entryName, namespace, registryKinds, registryLabels, type ExplorerKind } from "./workbench";
 import { postJson } from "./api";
-import { ModCard, ModsSidebar, Progression, ProgressionSidebar, useModAudit } from "./pack-views";
+import { ModCard, ModsSidebar, Progression, ProgressionSidebar, useModAudit, useProgression } from "./pack-views";
 import { SetupGate } from "./setup-gate";
 import { MenuBar, type Menu } from "./menubar";
 import { RunToolbar } from "./run-config";
@@ -109,6 +109,8 @@ function App() {
   const editor = documents.find(({ key }) => key === documentKey);
   const selected = editor?.key ?? (fileActive ? fileKey : entry?.key);
   const mods = useModAudit(revision, workspaceRevision, activeId, sidebarView === "mods" || editor?.kind === "mods");
+  const progression = useProgression(JSON.stringify([activeId, workspaceRevision]), revision,
+    sidebarView === "progression" || editor?.kind === "progression", editor?.kind === "progression");
   const mod = editor?.kind === "mods" ? mods.entries?.find(({ mod }) => mod.id === editor.id) : undefined;
   const detailKey = JSON.stringify([activeId, entry?.key, revision]);
   const detail = detailData?.key === detailKey ? detailData.detail : undefined;
@@ -286,6 +288,10 @@ function App() {
     setDocumentKey(tab.key);
     setFileActive(false);
     if (window.innerWidth <= 620) setSidebarOpen(false);
+  }
+
+  function openProgression() {
+    openDocument({ key: "progression", kind: "progression", label: "Progression Graph" });
   }
 
   function openMod(id: string, label: string) {
@@ -557,7 +563,10 @@ function App() {
           aria-label={view === "git" ? `Source Control, ${gitCount} changed files` : view === "mods" && modAlertCount > 0
             ? `Mods, ${modUpdateCount} updates, ${orphanCount} orphan libraries` : sidebarLabels[view]}
           title={sidebarLabels[view]} aria-pressed={sidebarOpen && sidebarView === view}
-          onClick={() => showSidebar(view, true)}><Icon name={view} />
+          onClick={() => {
+            showSidebar(view, true);
+            if (view === "progression" && editor?.kind !== "progression" && window.innerWidth > 620) openProgression();
+          }}><Icon name={view} />
           {view === "git" && gitCount > 0 && <span className="activity-count">{gitCount}</span>}
           {view === "mods" && modAlertCount > 0 && <span className="activity-count">{modAlertCount}</span>}
         </button>)}
@@ -595,8 +604,7 @@ function App() {
           <ModsSidebar key={packPath} {...mods} pakku={pakku} activeId={editor?.kind === "mods" && !fileActive ? editor.id : undefined} open={openMod} />
         </div>}
         {visitedViews.includes("progression") && <div className="sidebar-view" hidden={sidebarView !== "progression"}>
-          <ProgressionSidebar revision={revision} select={select}
-            open={() => openDocument({ key: "progression", kind: "progression", label: "Progression Graph" })} />
+          <ProgressionSidebar state={progression} catalog={catalog} open={openProgression} />
         </div>}
         {visitedViews.includes("world") && <div className="sidebar-view" hidden={sidebarView !== "world"}>
           <WorldSidebar snapshot={snapshot} error={snapshotError || statusError} open={(selection) =>
@@ -650,7 +658,7 @@ function App() {
         </div>}
         {editor?.kind === "world" && <WorldData key={editor.key} selection={editor.selection} snapshot={snapshot}
           error={snapshotError || statusError} catalog={catalog} select={select} />}
-        {editor?.kind === "progression" && <Progression revision={revision} catalog={catalog} select={select} />}
+        {editor?.kind === "progression" && <Progression state={progression} catalog={catalog} select={select} />}
         {editor?.kind === "compare" && <div className="compare-document">
           <Compare key={editor.key} {...editor.comparison} revision={revision}
             onSelect={(id, kind, entryId, registry) => void switchSnapshot(id, makeTab(kind, entryId, registry))} />

@@ -9,30 +9,135 @@
 .pack-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .pack-chips > span, .pack-chips > code { max-width: 100%; padding: 1px 5px; border-radius: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--raised); box-shadow: var(--bevel); font-size: 11px; }
 .pack-chips .pack-warning { color: var(--gold); background: var(--gold-well); }
-.progression-document { display: flex; flex-direction: column; }
-.graph-caption, .graph-pages { margin-bottom: 8px; }
-.graph-scroll {
+.progression-document {
+  position: relative;
+  display: flex;
   flex: 1;
-  min-height: 160px;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  background:
-    linear-gradient(90deg, #0004 2px, transparent 2px) 0 0 / 32px 16px,
-    linear-gradient(90deg, #ffffff09 2px, transparent 2px) 16px 8px / 32px 16px,
-    linear-gradient(90deg, #ffffff05 1px, transparent 1px) 0 0 / 8px 8px,
-    linear-gradient(#ffffff08 1px, transparent 1px) 0 0 / 8px 8px,
-    var(--canvas);
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--canvas);
 }
-.graph-canvas { position: relative; }
+.progression-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.progression-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.progression-title h2 { overflow-wrap: anywhere; font-size: 16px; }
+.progression-title .progression-icon { width: 30px; height: 30px; }
+.progression-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.progression-options label { color: var(--muted); }
+.progression-toolbar button, .progression-options select { border-radius: 6px; }
+.graph-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  background: radial-gradient(circle, #91a5a626 1px, transparent 1px) 0 0 / 20px 20px, var(--canvas);
+}
+.graph-viewport[data-dragging="true"] { cursor: grabbing; }
+.graph-canvas { position: absolute; inset: 0 auto auto 0; transform-origin: 0 0; }
 .graph-canvas > svg { position: absolute; inset: 0; pointer-events: none; }
-.graph-canvas path { fill: none; stroke: var(--diamond); stroke-width: 1.65; }
-.graph-canvas .alternate-edge { stroke: #b48d46; stroke-dasharray: 4 3; }
-.graph-canvas h3 { position: absolute; top: 12px; color: var(--muted); font-family: var(--mono); white-space: nowrap; }
-.graph-node { position: absolute; display: grid; gap: 6px; text-align: left; padding: 8px; border-radius: 2px; background: var(--card); box-shadow: var(--bevel); }
-.graph-node:hover { border-color: var(--diamond); }
-.graph-item { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.graph-item strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-canvas path { fill: none; stroke: var(--diamond); stroke-width: 1.75; opacity: .48; }
+.graph-canvas path[data-highlight="connected"] { opacity: 1; stroke-width: 2.5; }
+.graph-canvas path[data-highlight="dim"] { opacity: .12; }
+.graph-node {
+  position: absolute;
+  display: grid;
+  grid-template-columns: 31px minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+  box-shadow: 0 3px 8px #0005;
+  text-align: left;
+}
+.graph-node[aria-current="true"] { border-color: var(--diamond); background: var(--diamond-well); }
+.graph-node:hover, .graph-node:focus-visible { border-color: var(--diamond); }
+.graph-node-copy { display: grid; gap: 2px; min-width: 0; }
+.graph-node-copy strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.2;
+}
+.graph-node-copy small, .milestone-row small { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.graph-node-meta { display: flex; gap: 4px; min-width: 0; }
+.graph-node-meta:empty { display: none; }
+.graph-node-meta > span {
+  overflow: hidden;
+  padding: 1px 5px;
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.graph-node-meta > span + span { flex-shrink: 0; }
+.graph-node-meta .graph-issue { color: var(--gold); }
+.graph-zoom {
+  display: flex;
+  gap: 2px;
+  justify-content: flex-end;
+  order: 0;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.graph-zoom button { min-width: 26px; border-radius: 5px; }
+.graph-viewport, .graph-message { order: 1; }
+.graph-message { padding: 6px 12px; color: var(--muted); }
+.graph-message.pack-error { color: var(--removed); }
+
+.progression-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  background: var(--raised);
+  color: var(--muted);
+  font-weight: 700;
+}
+.graph-node .progression-icon { width: 31px; height: 31px; }
+.progression-icon img { width: 84%; height: 84%; object-fit: contain; image-rendering: pixelated; }
+.progression-search input { width: 100%; }
+.progression-sidebar { padding: 0 10px; }
+.progression-sidebar section { display: grid; gap: 6px; padding: 12px 0; }
+.progression-sidebar section + section { border-top: 1px solid var(--line); }
+.progression-sidebar h3 { margin-bottom: 2px; font-size: 12px; }
+.progression-sidebar h3 span, .progression-sidebar section p { color: var(--muted); }
+.progression-sidebar button, .milestone-form input { border-radius: 6px; }
+.progression-quick { display: flex; flex-wrap: wrap; gap: 5px; }
+.progression-result {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 3px 6px;
+  text-align: left;
+  box-shadow: none;
+}
+.progression-result > span:last-child, .milestone-missing { min-width: 0; overflow-wrap: anywhere; }
+.progression-result[aria-current="true"] { border-color: var(--diamond); background: var(--diamond-well); }
+.progression-quick .progression-icon { width: 18px; height: 18px; }
+.milestone-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+.milestone-row strong, .milestone-row small { display: block; }
+.milestone-form { display: grid; gap: 5px; }
+.milestone-form label { display: grid; gap: 3px; }
+.progression-toolbar .milestone-form { flex: 1 1 100%; max-width: 260px; }
 .workspace-dialog { width: min(680px, 94vw); max-height: 90dvh; }
 .workspace-dialog > * + * { margin-top: 10px; }
 .workspace-dialog fieldset { display: grid; gap: 12px; padding: 0; margin-inline: 0; min-width: 0; border: 0; }
@@ -243,3 +348,56 @@
   .mod-card-grid { grid-template-columns: minmax(0, 1fr); }
   .mod-hero-actions { margin-left: 0; }
 }
+
+.progression-modes { padding-block: 8px; }
+.stage-board, .equipment-ladder {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+}
+.stage-board {
+  display: grid;
+  grid-template-columns: repeat(7, 248px);
+  align-items: start;
+  gap: 12px;
+}
+.stage-group { display: grid; gap: 12px; min-width: 0; }
+.stage-board .stage-group {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.stage-group > header {
+  display: grid;
+  gap: 3px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.stage-group h3 { font-size: 15px; }
+.stage-group h4 { font-size: 13px; overflow-wrap: anywhere; }
+.stage-group small, .stage-section p, .equipment-row > span, .equipment-stage { color: var(--muted); }
+.stage-section { display: grid; gap: 6px; }
+.stage-section + .stage-section { padding-top: 10px; border-top: 1px solid var(--line); }
+.stage-section p { font-size: 12px; }
+.equipment-ladder { display: grid; align-content: start; gap: 20px; }
+.equipment-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 10px; }
+.equipment-card {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.stage-board .equipment-card { padding: 7px; background: var(--canvas); }
+.equipment-card > header { display: grid; gap: 4px; }
+.equipment-row { display: grid; grid-template-columns: 39px minmax(0, 1fr); align-items: center; gap: 6px; }
+.equipment-slots { display: flex; flex-wrap: wrap; gap: 2px; }
+.equipment-compact .slot { --slot: 21px; }
+.equipment-stage { display: flex; align-items: center; gap: 8px; }
+.equipment-stage select { flex: 1; min-width: 0; }
+.stage-milestone-title { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
