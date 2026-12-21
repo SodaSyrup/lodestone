@@ -144,7 +144,7 @@ code { overflow-wrap: anywhere; }
 .command-button kbd { margin-left: auto; font-size: 10px; color: var(--muted); background: var(--raised); border-radius: 2px; padding: 0 4px; }
 .title-actions { justify-self: end; gap: 5px; }
 .title-connection { display: grid; place-items: center; padding-inline: 3px; }
-.title-actions select { max-width: 140px; width: auto; text-overflow: ellipsis; }
+.title-actions > select { max-width: 140px; width: auto; text-overflow: ellipsis; }
 .status-dot { display: inline-block; flex: 0 0 7px; width: 7px; height: 7px; border-radius: 0; background: var(--gold); }
 .status-dot.live { background: var(--accent); box-shadow: 0 0 6px #55ff5566; }
 
@@ -556,7 +556,7 @@ dialog form, dialog label { display: grid; gap: 8px; }
 @media (max-width: 800px) {
   .title-bar { gap: 5px; padding: 0 5px; }
   .command-button kbd { display: none; }
-  .title-actions select { max-width: 100px; }
+  .title-actions > select { max-width: 100px; }
   .left-sidebar { width: 255px; }
   .right-sidebar { width: 190px; }
   .visual-editor, .compare { padding: 8px; }
@@ -576,7 +576,7 @@ dialog form, dialog label { display: grid; gap: 8px; }
   .title-bar .command-button { justify-content: center; width: 26px; padding: 0; }
   .title-bar .command-button > span { display: none; }
   .title-actions { gap: 3px; }
-  .title-actions > button, .title-actions select { padding-inline: 3px; }
+  .title-actions > button, .title-actions > select { padding-inline: 3px; }
   .status-bar { gap: 6px; padding-inline: 4px; }
   .status-bar > span:nth-last-child(3) { display: none; }
 }
@@ -658,3 +658,47 @@ dialog form, dialog label { display: grid; gap: 8px; }
 .git-diff [data-type="removed"] { color: var(--removed); background: #331e22; }
 .git-diff [data-type="hunk"] { color: var(--diamond); background: var(--diamond-well); }
 .git-commits li { display: flex; align-items: baseline; gap: 8px; padding: 5px 8px; overflow-wrap: anywhere; }
+
+.run-toolbar { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.run-toolbar > select { width: clamp(80px, 13vw, 160px); }
+.run-toolbar > button { flex: 0 0 27px; padding-inline: 0; }
+.run-start { color: #43de9e; }
+.run-start:hover:enabled { color: #8af3c5; }
+.run-config-dialog { width: min(94vw, 610px); white-space: normal; }
+.run-config-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr);
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.run-config-nav, .run-config-fields { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.run-config-list {
+  display: grid;
+  align-content: start;
+  max-height: 260px;
+  overflow: auto;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+}
+.run-config-list button {
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.run-config-list button[aria-pressed="true"] { background: var(--active); color: var(--accent); }
+.run-config-list-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.run-config-fields :is(input, select, textarea) { width: 100%; min-width: 0; }
+.run-config-fields .run-config-check { display: flex; align-items: center; }
+.run-config-check input { width: auto; }
+@media (max-width: 620px) {
+  .title-actions > select { max-width: 65px; }
+  .run-toolbar > select { width: 72px; }
+  .run-toolbar > button { flex-basis: 21px; }
+}
+@media (max-width: 380px) {
+  .brand strong, .title-connection { display: none; }
+}

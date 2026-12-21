@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import type { InspectorEvent, InspectorStatus, ReloadRequest, WorkspaceConfig } from "@lodestone/protocol";
+import { basename, dirname, resolve } from "node:path";
+import type { InspectorEvent, InspectorStatus, ReloadRequest, RunConfig, RunConfigExecutionResult, WorkspaceConfig } from "@lodestone/protocol";
 import { sampleChanges, sampleMods, sampleSnapshots } from "./sample";
 import { browsePath } from "./browse";
 import { BridgeClient } from "./bridge-client";
@@ -17,9 +17,10 @@ import { fileReloadScope, readWorkspaceFile, separatePack, workspaceRoot, writeW
 import { WorkspaceWatcher } from "./watcher";
 import { analyzeOverlay, reconcileOverlay } from "./overlay";
 import { gitAction, gitDiff, gitStatus } from "./git";
-import { launchPrism, runPakku } from "./cli";
+import { launchPrism, runPakku, start } from "./cli";
 import { assetSetupStatus, resolveIcon, resolveTexture, validateMinecraftJar } from "./assets";
 import { scanWorkspaceSnapshot } from "./static-scan";
+import { loadRunConfigs, saveRunConfigs } from "./run-configs";
 
 const workspaceFile = resolve(dataDir, "workspace.json");
 const saved = object(readJson(workspaceFile));
@@ -144,6 +145,55 @@ function png(bytes: Uint8Array | undefined, error: string) {
   return bytes ? new Response(Uint8Array.from(bytes), { headers: pngHeaders }) : failure(error, 404);
 }
 
+async function executeRunConfig(config: RunConfig): Promise<RunConfigExecutionResult> {
+  const identity = { configId: config.id, name: config.name };
+  try {
+    switch (config.kind) {
+      case "prism_launch": {
+        const path = workspace.instancePath ?? "";
+        const folder = basename(path);
+        const instanceDir = config.instanceDir ??
+          (folder === "minecraft" || folder === ".minecraft" ? basename(dirname(path)) : folder);
+        if (config.syncBeforeLaunch && separatePack(workspace)) syncOverrides(workspace);
+        const result = await launchPrism(workspace, { instanceDir }, cliOutput);
+        if ("running" in result) return { ...identity, ok: true, message: "Prism Launcher started." };
+        return { ...identity, ok: result.ok, exitCode: result.exitCode,
+          message: result.ok ? "Prism Launcher exited." : `Prism Launcher exited with code ${result.exitCode}.` };
+      }
+      case "sync_and_reload": {
+        if (!bridge?.live) throw new Error("Connect to a live bridge first.");
+        const synced = separatePack(workspace);
+        if (synced) syncOverrides(workspace);
+        const result = await reloadBridge(bridge, config.reloadScope ?? "SERVER_DATA", synced);
+        const payload = JSON.parse(result.body || "{}");
+        if (result.status < 200 || result.status >= 300 || payload.success !== true) {
+          throw new Error(payload.errors?.join(" ") || "Reload failed.");
+        }
+        return { ...identity, ok: true, message: "Reload complete." };
+      }
+      case "rescan":
+        if (!workspaceRoot(workspace)) throw new Error("Set a pack or instance folder first.");
+        scanWorkspace(workspace);
+        publish();
+        return { ...identity, ok: true, message: "Workspace scan complete." };
+      case "pakku":
+      case "custom_command": {
+        const cwd = config.cwd === "instance" ? workspace.instancePath : workspace.packPath;
+        if (config.kind === "custom_command" && !cwd) {
+          throw new Error(config.cwd === "instance" ? "Set the instance folder first." : "Set the pack source folder first.");
+        }
+        const result = config.kind === "pakku"
+          ? await runPakku(workspace, { action: config.pakkuAction ?? "fetch", args: config.pakkuArgs }, cliOutput)
+          : await start([config.command!, ...(config.args ?? [])], cwd!, cliOutput);
+        return { ...identity, ok: result.ok, exitCode: result.exitCode,
+          message: `Command exited with code ${result.exitCode}.` };
+      }
+    }
+  } catch (error) {
+    return { ...identity, ok: false, message: error instanceof Error ? error.message : "Could not run the configuration." };
+  }
+}
+
 async function post(request: Request, path: string) {
   if (path === "/api/workspace/rescan") {
     if (!workspaceRoot(workspace)) return failure("Set a pack or instance folder first.");
@@ -153,6 +203,19 @@ async function post(request: Request, path: string) {
   }
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return failure("Expected a JSON object.");
+  if (path === "/api/run-configs") return Response.json(saveRunConfigs(body));
+  if (path === "/api/run-configs/execute") {
+    if (typeof body.id !== "string" || !body.id) return failure("Enter a configuration ID.");
+    const config = loadRunConfigs().configs.find(({ id }) => id === body.id);
+    if (!config) return failure("Configuration not found.", 404);
+    if (cliRunning) return failure("A command is already running.", 409);
+    cliRunning = true;
+    try {
+      return Response.json(await executeRunConfig(config));
+    } finally {
+      cliRunning = false;
+    }
+  }
   if (/^\/api\/git\/(init|stage|unstage|discard|commit|checkout|remote)$/.test(path)) {
     return Response.json(await gitAction(workspace, path.slice("/api/git/".length), body, cliOutput));
   }
@@ -328,7 +391,12 @@ const server = Bun.serve({
     }
     if (request.method === "POST") {
       try {
-        if (url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/reload" || url.pathname === "/api/file" || url.pathname === "/api/workspace/browse") {
+        if (url.pathname === "/api/run-configs" || url.pathname === "/api/run-configs/execute") {
+          if (request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
+            return failure("Send a JSON request.", 415);
+          }
+        }
+        if (url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/run-configs/execute" || url.pathname === "/api/reload" || url.pathname === "/api/file" || url.pathname === "/api/workspace/browse") {
           server.timeout(request, 0);
         }
         return await post(request, url.pathname);
@@ -373,6 +441,7 @@ const server = Bun.serve({
         }
         return png(resolveIcon(workspace, item), "Icon not found.");
       }
+      if (url.pathname === "/api/run-configs") return Response.json(loadRunConfigs());
       if (url.pathname === "/api/workspace") return Response.json(workspace);
       if (url.pathname === "/api/prism/instances") return Response.json(listPrismInstances(workspace.prismRoot));
       if (url.pathname === "/api/pakku") return Response.json(pakkuSummary(workspace.packPath));

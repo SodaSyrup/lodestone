@@ -12,6 +12,7 @@ import { postJson } from "./api";
 import { ModCard, ModsSidebar, Progression, ProgressionSidebar, useModAudit } from "./pack-views";
 import { SetupGate } from "./setup-gate";
 import { MenuBar, type Menu } from "./menubar";
+import { RunToolbar } from "./run-config";
 import { WorkspaceDialog } from "./workspace";
 import { WorkspaceFile } from "./workspace-file";
 import { Overlay } from "./overlay";
@@ -504,6 +505,7 @@ function App() {
           {snapshots.map((item) => <option key={item.id} value={item.id}>{snapshotLabel(item)}{item.frozen ? " (frozen)" : ""}</option>)}
         </select>
         <button disabled={!activeId || busy} onClick={() => setModal("freeze")} title="Freeze snapshot">Freeze</button>
+        <RunToolbar showOutput={showOutput} log={log} />
         <span className="title-connection" title={connection} role="img" aria-label={connection}><span className={`status-dot ${live ? "live" : ""}`} /></span>
         <button className="icon-button" aria-label="Toggle Inspector" aria-pressed={inspectorOpen}
           title="Toggle Inspector" onClick={() => setInspectorOpen(!inspectorOpen)}><Icon name="inspector" /></button>

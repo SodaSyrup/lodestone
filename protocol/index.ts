@@ -133,6 +133,35 @@ export interface CliActionResult {
   stderr: string;
 }
 
+export type RunConfigKind = "prism_launch" | "sync_and_reload" | "pakku" | "rescan" | "custom_command";
+
+export interface RunConfig {
+  id: string;
+  name: string;
+  kind: RunConfigKind;
+  instanceDir?: string;
+  syncBeforeLaunch?: boolean;
+  reloadScope?: ReloadRequest["scope"];
+  pakkuAction?: "fetch" | "update" | "export";
+  pakkuArgs?: string[];
+  command?: string;
+  args?: string[];
+  cwd?: "pack" | "instance";
+}
+
+export interface RunConfigState {
+  activeId: string;
+  configs: RunConfig[];
+}
+
+export interface RunConfigExecutionResult {
+  ok: boolean;
+  configId: string;
+  name: string;
+  message: string;
+  exitCode?: number;
+}
+
 export interface Snapshot {
   blocks?: BlockEntry[];
   entities?: EntityEntry[];

@@ -49,7 +49,7 @@ export function start(argv: string[], cwd: string, output: Output, env?: Record<
   });
 }
 
-export function runPakku(workspace: WorkspaceConfig, body: Record<string, unknown>, output: Output) {
+export function validatePakku(body: Record<string, unknown>) {
   const { action, args = [] } = body;
   if (typeof action !== "string" || !Object.hasOwn(pakkuActions, action)) throw new Error("Invalid Pakku action.");
   const { command, option, projects } = pakkuActions[action as keyof typeof pakkuActions];
@@ -58,6 +58,11 @@ export function runPakku(workspace: WorkspaceConfig, body: Record<string, unknow
     !(option.test(arg) || (projects && /^(?:[\w][\w.-]*|https:\/\/(?:modrinth\.com|(?:www\.)?curseforge\.com)\/[\w/.-]+)$/.test(arg) && arg !== "prj")))) {
     throw new Error("Invalid arguments for this Pakku action.");
   }
+  return { command, args: args as string[] };
+}
+
+export function runPakku(workspace: WorkspaceConfig, body: Record<string, unknown>, output: Output) {
+  const { command, args } = validatePakku(body);
   if (!workspace.packPath) throw new Error("Set the pack source folder first.");
   const executable = Bun.which("pakku-mc") ?? Bun.which("pakku");
   if (!executable) throw new Error("Install Pakku and add it to PATH.");
