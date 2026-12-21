@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AssetSetupStatus, CliActionResult, InspectorStatus, PakkuSummary, PrismGroupSummary, PrismInstance, WorkspaceConfig } from "@lodestone/protocol";
 import { getJson } from "./compare";
 import { postJson } from "./api";
+import { BrowseButton } from "./browse-button";
 
 type PrismList = { root: string | null; groups: PrismGroupSummary[] };
 
@@ -74,10 +75,15 @@ export function WorkspaceDialog({ close, onConnect, onSave, onCommand }: {
     {config && <fieldset disabled={busy}>
       <section className="workspace-fields">
         {([["packPath", "Pack source folder"], ["instancePath", "Minecraft instance folder"],
-          ["prismRoot", "Prism Launcher folder"]] as const).map(([key, label]) => <label key={key}>{label}
-          <input value={config[key] ?? ""} placeholder={key === "prismRoot" ? prism?.root ?? "Auto-detect" : undefined}
-            onChange={(event) => setConfig({ ...config, [key]: event.target.value })} />
-        </label>)}
+          ["prismRoot", "Prism Launcher folder"]] as const).map(([key, label]) => <div key={key} className="workspace-path-field">
+          <label htmlFor={key}>{label}</label>
+          <div className="path-input">
+            <input id={key} value={config[key] ?? ""} placeholder={key === "prismRoot" ? prism?.root ?? "Auto-detect" : undefined}
+              onChange={(event) => setConfig({ ...config, [key]: event.target.value })} />
+            <BrowseButton kind="directory" title={label} startPath={config[key] || (key === "prismRoot" ? prism?.root ?? "" : "")}
+              onSelect={(path) => setConfig((current) => current && { ...current, [key]: path })} onError={setError} />
+          </div>
+        </div>)}
         <div className="pack-actions">
           <button onClick={() => void run(async () => { await save(config); await refresh(); setMessage("Workspace saved."); })}>Save paths</button>
           <button disabled={!config.instancePath?.trim()} onClick={() => void run(async () => {
@@ -105,7 +111,13 @@ export function WorkspaceDialog({ close, onConnect, onSave, onCommand }: {
             setMessage("Client JAR saved.");
           });
         }}>
-          <label>Client JAR path<input value={jarPath} onChange={(event) => setJarPath(event.target.value)} required /></label>
+          <div className="workspace-path-field">
+            <label htmlFor="workspace-client-jar">Client JAR path</label>
+            <div className="path-input">
+              <input id="workspace-client-jar" value={jarPath} onChange={(event) => setJarPath(event.target.value)} required />
+              <BrowseButton kind="jar" title="Minecraft client JAR" startPath={jarPath} onSelect={setJarPath} onError={setError} />
+            </div>
+          </div>
           <div className="pack-actions"><button disabled={!jarPath.trim()}>Use Client JAR</button></div>
         </form>
       </section>

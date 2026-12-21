@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { InspectorEvent, InspectorStatus, ReloadRequest, WorkspaceConfig } from "@lodestone/protocol";
 import { sampleChanges, sampleMods, sampleSnapshots } from "./sample";
+import { browsePath } from "./browse";
 import { BridgeClient } from "./bridge-client";
 import { versionDiff } from "./diff";
 import { isRegistryKind, RegistryStore } from "./store";
@@ -152,6 +153,7 @@ async function post(request: Request, path: string) {
     workspace = updated;
     return Response.json(assetSetupStatus(workspace));
   }
+  if (path === "/api/workspace/browse") return browsePath(body);
   if (path === "/api/workspace") {
     const updated = { ...workspace };
     for (const key of ["packPath", "instancePath", "prismRoot"] as const) {
@@ -302,7 +304,7 @@ const server = Bun.serve({
     }
     if (request.method === "POST") {
       try {
-        if (url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/reload" || url.pathname === "/api/file") {
+        if (url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/reload" || url.pathname === "/api/file" || url.pathname === "/api/workspace/browse") {
           server.timeout(request, 0);
         }
         return await post(request, url.pathname);

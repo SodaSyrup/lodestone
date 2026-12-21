@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { AssetSetupStatus, DetectedMinecraftJar } from "@lodestone/protocol";
 import { postJson } from "./api";
+import { BrowseButton } from "./browse-button";
 import { getJson } from "./compare";
 import "./setup-gate.css";
 
@@ -62,7 +63,10 @@ export function SetupGate({ children }: { children: ReactNode }) {
         <form onSubmit={(event) => { event.preventDefault(); void configure(path); }}>
           <label htmlFor="client-jar">Client JAR path</label>
           <div className="asset-setup-input">
-            <input id="client-jar" value={path} onChange={(event) => setPath(event.target.value)} />
+            <div className="path-input">
+              <input id="client-jar" value={path} onChange={(event) => setPath(event.target.value)} />
+              <BrowseButton kind="jar" title="Minecraft client JAR" startPath={path} onSelect={setPath} onError={setError} />
+            </div>
             <button type="submit" disabled={!path.trim()}>Use Client JAR</button>
           </div>
         </form>

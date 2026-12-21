@@ -53,6 +53,8 @@
 .workspace-dialog section, .workspace-fields { display: grid; gap: 8px; }
 .workspace-dialog section + section { border-top: 1px solid var(--line); padding-top: 10px; }
 .workspace-dialog label { gap: 4px; }
+.workspace-path-field { display: grid; gap: 4px; }
+.path-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; min-width: 0; }
 .workspace-dialog input, .workspace-dialog select { width: 100%; }
 .workspace-dialog button[aria-expanded] { justify-self: start; }
 .prism-instances { display: grid; gap: 8px; max-height: 220px; overflow: auto; }
