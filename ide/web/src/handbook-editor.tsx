@@ -223,10 +223,12 @@ export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { 
                       {sub && <strong>{sub}</strong>}
                       {group.map(e => {
                         const selected = e.id === draft.id;
-                        const goal = (selected ? rows : handbookRequirements(e.data)).some(row => row.type === "goal");
+                        const requirements = selected ? rows : handbookRequirements(e.data);
+                        const locked = incomplete && requirements.some(row => (row.type ?? "lock") === "lock");
+                        const goal = requirements.some(row => row.type === "goal");
                         return <button key={e.id} aria-current={selected} onClick={() => open(e)}>
                           <span>{selected && <span className="handbook-marker">▸</span>}
-                            {selected ? data.title : e.data.title}
+                            <span className={locked ? "is-locked-preview" : undefined}>{selected ? data.title : e.data.title}</span>
                             {goal && <span className={incomplete ? undefined : "handbook-complete"}>{incomplete ? " ○" : " ✓"}</span>}
                           </span>
                         </button>;

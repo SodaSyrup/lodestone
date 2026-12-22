@@ -1379,12 +1379,24 @@ dialog form, dialog label { display: grid; gap: 8px; }
 .handbook-requirement input[type=number] { flex: 0 1 62px; }
 .handbook-editor [role=alert], .handbook-sidebar [role=alert] { color: var(--removed); overflow-wrap: anywhere; }
 .handbook-stage { display: flex; justify-content: center; width: 100%; }
+@font-face {
+  font-family: "LodestoneMinecraft";
+  src: url("/api/font/minecraft.ttf") format("truetype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "LodestoneMinecraftAlt";
+  src: url("/api/font/minecraft-alt.ttf") format("truetype");
+  font-display: swap;
+}
 .handbook-book {
   position: relative;
   width: min(100%, 840px);
   background: transparent;
   color: #6e6a66;
-  line-height: 1.35;
+  font: 16px/1.35 "LodestoneMinecraft", var(--mono);
+  -webkit-font-smoothing: none;
+  font-smooth: never;
 }
 .handbook-book-fallback {
   aspect-ratio: 335 / 220;
@@ -1410,9 +1422,7 @@ dialog form, dialog label { display: grid; gap: 8px; }
   flex-direction: column;
   z-index: 2;
   gap: 4px;
-  font: 13px/1.35 "Minecraft", var(--mono);
   text-rendering: geometricPrecision;
-  -webkit-font-smoothing: none;
   word-break: break-word;
   overflow-wrap: anywhere;
 }
@@ -1438,13 +1448,13 @@ dialog form, dialog label { display: grid; gap: 8px; }
   margin: 0 0 4px 10px;
   text-decoration: underline;
   text-underline-offset: 3px;
-  font: 500 15px/1.4 "Minecraft", var(--mono);
+  font: inherit;
   color: #222222;
 }
 .handbook-book section > button { flex-shrink: 0; margin-top: auto; align-self: flex-start; }
 .handbook-book section + section > button { align-self: flex-end; }
 .handbook-index { flex: 1; min-height: 0; overflow-y: auto; }
-.handbook-index summary { cursor: pointer; list-style: none; font-weight: 700; padding-block: 3px; }
+.handbook-index summary { cursor: pointer; list-style: none; padding-block: 3px; }
 .handbook-index details > div { padding-left: 12px; }
 .handbook-index strong { display: block; margin-block: 3px; }
 .handbook-book .handbook-index button { display: block; width: 100%; padding-inline: 0; color: #666666; }
@@ -1458,10 +1468,17 @@ dialog form, dialog label { display: grid; gap: 8px; }
   min-height: 1.45em;
   resize: none;
   padding: 0;
-  font-size: 14px;
   line-height: 1.45;
 }
-.handbook-book .handbook-page-right textarea.handbook-title { color: #111111; font-size: 17px; font-weight: 700; }
+.handbook-book .handbook-page-right textarea.handbook-title { color: #111111; }
+.handbook-book :is(h3, summary, strong, textarea.handbook-title) {
+  font-weight: normal;
+  text-shadow: 0.75px 0 0 currentColor;
+}
+.handbook-index .is-locked-preview {
+  font-family: "LodestoneMinecraftAlt", "LodestoneMinecraft", var(--mono);
+  color: #887766;
+}
 .handbook-book-reqs {
   display: flex;
   flex-direction: column;

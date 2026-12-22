@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import type { AssetSetupStatus, BlockModelElement, BlockModelFace, DetectedMinecraftJar, ResolvedBlockModel, WorkspaceConfig } from "@lodestone/protocol";
+import { buildMinecraftFont } from "./mc-font";
 import { object, string } from "./local-json";
 
 type ZipEntry = { offset: number; packed: number; size: number; method: number };
@@ -295,6 +296,21 @@ function assetId(id: string, defaultNamespace = "minecraft") {
 function texturePath(id: string, defaultNamespace?: string) {
   const asset = assetId(id, defaultNamespace);
   if (asset) return `assets/${asset.namespace}/textures/${asset.name.replace(/\.png$/, "")}.png`;
+}
+
+const fonts = new Map<boolean, { ascii: Buffer; runes?: Buffer; font: ReturnType<typeof buildMinecraftFont> }>();
+
+export function resolveMinecraftFont(workspace: WorkspaceConfig, alternate: boolean) {
+  if (!workspace.minecraftJarPath) return;
+  const ascii = resolveTexture(workspace, "minecraft:font/ascii");
+  const runes = alternate ? resolveTexture(workspace, "minecraft:font/ascii_sga") : undefined;
+  if (!ascii || (alternate && !runes)) return;
+  const cached = fonts.get(alternate);
+  if (cached?.ascii.equals(ascii) && (!runes || cached.runes?.equals(runes))) return cached.font;
+  // The SGA sheet has letters only. Use regular digits and punctuation for the other cells.
+  const font = runes ? buildMinecraftFont(runes, ascii) : buildMinecraftFont(ascii);
+  fonts.set(alternate, { ascii, runes, font });
+  return font;
 }
 
 export function resolveTexture(workspace: WorkspaceConfig, id: string) {

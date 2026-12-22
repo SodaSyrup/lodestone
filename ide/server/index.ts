@@ -26,7 +26,7 @@ import { WorkspaceWatcher } from "./watcher";
 import { analyzeOverlay, reconcileOverlay } from "./overlay";
 import { checkoutGitBranch, GitBranchExists, GitReleaseConflict, gitAction, gitCommitDetail, gitDiff, gitStatus, queueGitOperation, releaseGitVersion, validateBranchName } from "./git";
 import { launchPrism, runPakku, start, validatePrismWorld } from "./cli";
-import { assetSetupStatus, resolveBlockModel, resolveIcon, resolveTexture, validateMinecraftJar } from "./assets";
+import { assetSetupStatus, resolveBlockModel, resolveIcon, resolveMinecraftFont, resolveTexture, validateMinecraftJar } from "./assets";
 import { scanWorkspaceSnapshot } from "./static-scan";
 import { loadRunConfigs, saveRunConfigs } from "./run-configs";
 
@@ -913,6 +913,12 @@ const server = Bun.serve({
           .map((pair) => pair.split("=")).filter(([key, value, extra]) => key && value && extra === undefined));
         const model = block && resolveBlockModel(workspace, block, state);
         return model ? Response.json(model) : failure("Block model not found.", 404);
+      }
+      if (url.pathname === "/api/font/minecraft.ttf" || url.pathname === "/api/font/minecraft-alt.ttf") {
+        const font = resolveMinecraftFont(workspace, url.pathname.endsWith("-alt.ttf"));
+        return font ? new Response(font, {
+          headers: { "Content-Type": "font/ttf", "Cache-Control": "public, max-age=3600" },
+        }) : failure("Font not found.", 404);
       }
       if (url.pathname === "/api/texture") {
         const path = url.searchParams.get("path");
