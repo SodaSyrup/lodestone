@@ -18,6 +18,7 @@ export function useHandbook(workspaceRevision: string, revision: number, separat
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<{ entry?: HandbookEntry; id: string; text: string }>();
+  const [titleEdit, setTitleEdit] = useState<{ page: "left" | "right"; original: string }>();
   const [json, setJson] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const entries = summary?.entries ?? [];
@@ -26,6 +27,7 @@ export function useHandbook(workspaceRevision: string, revision: number, separat
   useEffect(() => {
     setSummary(undefined);
     setDraft(undefined);
+    setTitleEdit(undefined);
     setError("");
   }, [workspaceRevision]);
 
@@ -43,14 +45,24 @@ export function useHandbook(workspaceRevision: string, revision: number, separat
     return () => controller.abort();
   }, [workspaceRevision, revision, refresh]);
 
-  function select(entry?: HandbookEntry, create = false) {
+  function select(entry?: HandbookEntry, create = false, preset?: { category?: string; subcategory?: string }) {
     if (busy || (dirty && !window.confirm("Discard unsaved handbook changes?"))) return false;
     setError("");
     setConfirm(false);
     setJson(false);
-    setDraft(create ? { id: (summary?.defaultTarget?.namespace ?? "kubejs") + ":",
-      text: format({ ...blank, category: draft?.entry?.data.category ?? entries[0]?.data.category ?? "" }) }
-      : entry && { entry, id: entry.id, text: format(entry.data) });
+    if (create) {
+      const category = preset?.category ?? "General";
+      const folder = category.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "general";
+      const base = `${summary?.defaultTarget?.namespace ?? "kubejs"}:${folder}/new_entry`;
+      const ids = new Set(entries.map(e => e.id));
+      let id = base;
+      for (let n = 2; ids.has(id); n++) id = `${base}_${n}`;
+      setDraft({ id, text: format({ ...blank, category, subcategory: preset?.subcategory }) });
+      setTitleEdit({ page: "right", original: "" });
+    } else {
+      setDraft(entry && { entry, id: entry.id, text: format(entry.data) });
+      setTitleEdit(undefined);
+    }
     return true;
   }
 
@@ -81,7 +93,7 @@ export function useHandbook(workspaceRevision: string, revision: number, separat
     }
   }
 
-  return { separateInstance, summary, entries, draft, setDraft, select, dirty, busy, error, setError, write, json, setJson, confirm, setConfirm };
+  return { separateInstance, summary, entries, draft, setDraft, titleEdit, setTitleEdit, select, dirty, busy, error, setError, write, json, setJson, confirm, setConfirm };
 }
 
 type Book = ReturnType<typeof useHandbook>;
@@ -194,6 +206,20 @@ export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?
   const rows = handbookRequirements(data);
   const setRows = (next: HandbookRequirement[]) => book.setDraft({ ...draft, text: format(withHandbookRequirements(data, next)) });
   const categories = groups(entries, "category");
+  const addEntry = (category?: string, subcategory?: string) =>
+    <button className="handbook-add-entry" disabled={!summary?.defaultTarget || busy}
+      onClick={() => book.select(undefined, true, { category, subcategory })}>+ Add entry</button>;
+  const titleInput = <input className="handbook-title-input" aria-label="Title" placeholder="Entry title"
+    autoFocus onFocus={e => e.currentTarget.select()} value={data.title}
+    onChange={e => update({ title: e.target.value })} onBlur={() => book.setTitleEdit(undefined)}
+    onKeyDown={e => {
+      if (e.nativeEvent.isComposing) return;
+      if (e.key === "Escape" || e.key === "Enter") {
+        e.preventDefault();
+        if (e.key === "Escape" && book.titleEdit) update({ title: book.titleEdit.original });
+        book.setTitleEdit(undefined);
+      }
+    }} />;
   const subcategory = <input aria-label="Subcategory" placeholder="Subcategory" value={data.subcategory ?? ""}
     onChange={e => update({ subcategory: e.target.value || undefined })} />;
   return <div className="handbook-editor">
@@ -232,11 +258,14 @@ export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?
                   </summary>
                   {groups(list, "subcategory").sort(([a], [b]) => Number(!!a) - Number(!!b)).map(([sub, group]) => {
                     const links = group.map(e => {
-                      const selected = e.id === draft.id;
+                      const selected = e.id === draft.entry?.id;
                       const requirements = selected ? rows : handbookRequirements(e.data);
                       const locked = incomplete && requirements.some(row => row.type === "lock");
                       const goal = requirements.some(row => row.type === "goal");
-                      return <button key={e.id} aria-current={selected} onClick={() => open(e)}>
+                      if (selected && book.titleEdit?.page === "left") return <div key={e.id}>{titleInput}</div>;
+                      return <button key={e.id} aria-current={selected}
+                        onClick={event => { if (!selected && event.detail < 2) open(e); }}
+                        onDoubleClick={() => { if (selected) book.setTitleEdit({ page: "left", original: data.title }); }}>
                         {selected ? <span className="handbook-marker">▸</span> : goal &&
                           <span className={incomplete ? "handbook-marker handbook-pending" : "handbook-marker handbook-complete"}>
                             {incomplete ? "○" : "✓"}
@@ -244,13 +273,20 @@ export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?
                         <span className={locked ? "is-locked-preview" : undefined}>{selected ? data.title : e.data.title}</span>
                       </button>;
                     });
-                    return sub ? <details key={sub} open><summary>{sub}</summary>{links}</details> : links;
+                    return sub ? <details key={sub} open><summary>{sub}</summary>{links}{addEntry(category, sub)}</details> : links;
                   })}
+                  {addEntry(category)}
                 </details>)}
+                {addEntry()}
               </div>
             </section>
             <section className="handbook-page-right" data-locked={incomplete && rows.some(row => row.type === "lock")}>
-              <textarea rows={1} className="handbook-title" aria-label="Title" placeholder="Entry title" value={data.title} onChange={e => update({ title: e.target.value })} />
+              {book.titleEdit?.page === "right" ? titleInput :
+                <h4 className="handbook-title" title="Double-click to edit title" aria-label="Title" tabIndex={0}
+                  onDoubleClick={() => book.setTitleEdit({ page: "right", original: data.title })}
+                  onKeyDown={e => {
+                    if (e.key === "Enter" || e.key === "F2") book.setTitleEdit({ page: "right", original: data.title });
+                  }}>{data.title || "Entry title"}</h4>}
               <em>{data.category}{data.subcategory && " / " + data.subcategory}</em>
               <textarea rows={1} aria-label="Description" placeholder={incomplete ? "Incomplete description" : "Description"}
                 value={incomplete ? data.incompleteDescription || data.description : data.description}
