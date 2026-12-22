@@ -7,9 +7,10 @@ function paeth(a: number, b: number, c: number) {
 }
 
 function decodeSheet(png: Buffer) {
+  const width = png.readUInt32BE(16);
   if (png.toString("hex", 0, 8) !== "89504e470d0a1a0a" || png.toString("ascii", 12, 16) !== "IHDR" ||
-      png.readUInt32BE(16) !== 128 || png.readUInt32BE(20) !== 128 || png[26] || png[27] || png[28]) {
-    throw new Error("Expected a non-interlaced 128 by 128 font PNG.");
+      width !== png.readUInt32BE(20) || width < 16 || width > 2048 || width % 16 || png[26] || png[27] || png[28]) {
+    throw new Error("Expected a square, non-interlaced font PNG with a 16 by 16 grid.");
   }
   const depth = png[24], type = png[25];
   const channels = [1, 0, 3, 1, 2, 0, 4][type];
@@ -17,26 +18,28 @@ function decodeSheet(png: Buffer) {
     throw new Error("Unsupported font PNG format.");
   }
   const chunks: Buffer[] = [];
+  let palette: Buffer | undefined;
   let transparency: Buffer | undefined;
   for (let offset = 8; offset + 12 <= png.length;) {
     const size = png.readUInt32BE(offset);
     const tag = png.toString("ascii", offset + 4, offset + 8);
     if (offset + size + 12 > png.length) throw new Error("Truncated font PNG.");
     const data = png.subarray(offset + 8, offset + 8 + size);
+    if (tag === "PLTE") palette = data;
     if (tag === "IDAT") chunks.push(data);
     if (tag === "tRNS") transparency = data;
     if (tag === "IEND") break;
     offset += size + 12;
   }
 
-  const stride = 16 * channels * depth;
+  const stride = width * channels * depth / 8;
   const step = Math.ceil(channels * depth / 8);
-  const length = (stride + 1) * 128;
+  const length = (stride + 1) * width;
   const raw = inflateSync(Buffer.concat(chunks), { maxOutputLength: length });
   if (raw.length !== length) throw new Error("Invalid font PNG size.");
-  const alpha = Buffer.alloc(128 * 128);
+  const alpha = Buffer.alloc(width * width);
   let previous = Buffer.alloc(stride);
-  for (let y = 0; y < 128; y++) {
+  for (let y = 0; y < width; y++) {
     const start = y * (stride + 1);
     const filter = raw[start];
     if (filter > 4) throw new Error("Invalid font PNG filter.");
@@ -49,21 +52,25 @@ function decodeSheet(png: Buffer) {
       if (filter === 4) row[i] += paeth(left, up, previous[i - step] ?? 0);
     }
     previous = row;
-    for (let x = 0; x < 128; x++) {
+    for (let x = 0; x < width; x++) {
       const sample = (channel: number) => {
         const bit = (x * channels + channel) * depth;
         if (depth === 16) return row.readUInt16BE(bit / 8);
         return (row[bit >> 3] >> (8 - depth - bit % 8)) & ((1 << depth) - 1);
       };
       let opacity = 255;
-      if (type === 3) opacity = transparency?.[sample(0)] ?? 255;
-      else if (type === 4 || type === 6) opacity = sample(channels - 1) >> (depth - 8);
+      if (type === 3) {
+        const index = sample(0), i = index * 3;
+        if (!palette || i + 2 >= palette.length) throw new Error("Invalid font PNG palette.");
+        opacity = transparency ? (transparency[index] ?? 255)
+          : Math.round(0.299 * palette[i] + 0.587 * palette[i + 1] + 0.114 * palette[i + 2]);
+      } else if (type === 4 || type === 6) opacity = sample(channels - 1) >> (depth - 8);
       else if (transparency && sample(0) === transparency.readUInt16BE(0) &&
           (type === 0 || (sample(1) === transparency.readUInt16BE(2) && sample(2) === transparency.readUInt16BE(4)))) opacity = 0;
-      alpha[y * 128 + x] = opacity;
+      alpha[y * width + x] = opacity;
     }
   }
-  return alpha;
+  return { alpha, width, cellSize: width / 16 };
 }
 
 function words(...values: number[]) {
@@ -76,15 +83,25 @@ function aligned(size: number) {
   return (size + 3) & ~3;
 }
 
-function glyph(sheet: Buffer, cell: number) {
+function glyph({ alpha, width, cellSize }: ReturnType<typeof decodeSheet>, cell: number) {
   const xs: number[] = [], ys: number[] = [];
-  const start = (cell >> 4) * 8 * 128 + (cell % 16) * 8;
-  for (let y = 0; y < 8; y++) {
-    for (let x = 0; x < 8; x++) {
-      if (sheet[start + y * 128 + x] <= 127) continue;
-      const left = x * 128, top = (7 - y) * 128;
-      xs.push(left, left + 128, left + 128, left);
-      ys.push(top, top, top - 128, top - 128);
+  const start = (cell >> 4) * cellSize * width + (cell % 16) * cellSize;
+  const pixelUnit = 1024 / cellSize, scale = cellSize / 8;
+  let rightEdge = 0;
+  for (let y = 0; y < cellSize; y++) {
+    const row = start + y * width;
+    const top = 896 - Math.round(y * pixelUnit), bottom = 896 - Math.round((y + 1) * pixelUnit);
+    for (let x = 0; x < cellSize;) {
+      if (alpha[row + x] <= 127) {
+        x++;
+        continue;
+      }
+      const left = Math.round(x * pixelUnit);
+      while (x < cellSize && alpha[row + x] > 127) x++;
+      const right = Math.round(x * pixelUnit);
+      rightEdge = Math.max(rightEdge, x);
+      xs.push(left, right, right, left);
+      ys.push(top, top, bottom, bottom);
     }
   }
   if (!xs.length) return;
@@ -95,7 +112,7 @@ function glyph(sheet: Buffer, cell: number) {
     words(contours, ...bounds, ...Array.from({ length: contours }, (_, i) => i * 4 + 3), 0),
     Buffer.alloc(xs.length, 1), deltas(xs), deltas(ys),
   ]);
-  return { data, bounds, contours, advance: bounds[2] + 128 };
+  return { data, bounds, contours, advance: Math.ceil(rightEdge / scale) * 128 + 128 };
 }
 
 function characterMap(codes: number[]) {

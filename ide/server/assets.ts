@@ -308,7 +308,16 @@ export function resolveMinecraftFont(workspace: WorkspaceConfig, alternate: bool
   const cached = fonts.get(alternate);
   if (cached?.ascii.equals(ascii) && (!runes || cached.runes?.equals(runes))) return cached.font;
   // The SGA sheet has letters only. Use regular digits and punctuation for the other cells.
-  const font = runes ? buildMinecraftFont(runes, ascii) : buildMinecraftFont(ascii);
+  let font: ReturnType<typeof buildMinecraftFont>;
+  try {
+    font = runes ? buildMinecraftFont(runes, ascii) : buildMinecraftFont(ascii);
+  } catch (error) {
+    const read = zipSource(workspace.minecraftJarPath);
+    const vanilla = read("assets/minecraft/textures/font/ascii.png");
+    if (!vanilla) throw error;
+    const sga = alternate && read("assets/minecraft/textures/font/ascii_sga.png");
+    font = sga ? buildMinecraftFont(sga, vanilla) : buildMinecraftFont(vanilla);
+  }
   fonts.set(alternate, { ascii, runes, font });
   return font;
 }

@@ -1453,6 +1453,10 @@ dialog form, dialog label { display: grid; gap: 8px; }
 }
 .handbook-book section > button { flex-shrink: 0; margin-top: auto; align-self: flex-start; }
 .handbook-book section + section > button { align-self: flex-end; }
+.handbook-index, .handbook-book textarea {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(68, 68, 68, 0.45) transparent;
+}
 .handbook-index { flex: 1; min-height: 0; overflow-y: auto; }
 .handbook-index summary { cursor: pointer; list-style: none; padding-block: 3px; }
 .handbook-index details > div { padding-left: 12px; }
