@@ -1018,7 +1018,7 @@ function App() {
           packs={packContent?.packs} packError={packContentError} error={snapshotError || statusError} catalog={catalog} select={select} />}
         {editor?.kind === "configs" && <ConfigSpecView key={editor.key} modId={editor.modId} name={editor.label}
           specs={snapshot?.configSpecs ?? []} files={configFiles} openFile={openConfigFile} />}
-        {editor?.kind === "handbook" && <HandbookBookEditor book={handbook} open={openHandbook} snapshot={snapshot} catalog={catalog} />}
+        {editor?.kind === "handbook" && <HandbookBookEditor book={handbook} open={openHandbook} snapshot={snapshot} />}
         {editor?.kind === "progression" && <Progression canEdit={!!(packPath || instancePath)} hideObliterated={hideObliterated} toggleObliterated={toggleObliterated} obliterator={obliterator} state={progression} catalog={catalog} select={select} />}
         {editor?.kind === "compare" && <div className="compare-document">
           <Compare key={editor.key} {...editor.comparison} revision={revision}

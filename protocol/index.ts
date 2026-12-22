@@ -958,6 +958,8 @@ export interface HandbookEntry {
 export interface HandbookConfig {
   loadDefaultEntries: boolean;
   hideLockedCategories: boolean;
+  reduceRuneMotion?: boolean;
+  entryToastDelayTicks?: number;
 }
 
 export interface HandbookSummary {

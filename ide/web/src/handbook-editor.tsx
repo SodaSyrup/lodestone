@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import type { HandbookConfig, HandbookEntry, HandbookEntryData, HandbookRequirement, HandbookSummary, Snapshot } from "@lodestone/protocol";
 import { postJson } from "./api";
 import { getJson } from "./compare";
-import { Slot, type VisualCatalog } from "./visuals";
 
 const format = (data: HandbookEntryData) => JSON.stringify(data, null, 2);
 const blank = { category: "", title: "", description: "" };
@@ -126,18 +125,30 @@ export function HandbookSidebar({ book, open }: Props) {
       {summary.configTarget && <TargetPathBadge path={summary.configPath ?? summary.configTarget.relativePath}
         source={fileSource(summary.configTarget.relativePath, summary.configTarget.rootKind === "instance")}
         mirrored={book.separateInstance && summary.configTarget.rootKind === "pack"} />}
-      {(["loadDefaultEntries", "hideLockedCategories"] as const).map(key => <label key={key}>
-        <input type="checkbox" role="switch" checked={summary.config[key]}
+      {(["loadDefaultEntries", "hideLockedCategories", "reduceRuneMotion"] as const).map(key => <label key={key}>
+        <input type="checkbox" role="switch" checked={summary.config[key] ?? false}
           onChange={e => book.write("config", { ...summary.config, [key]: e.target.checked })} />
-        {key === "loadDefaultEntries" ? "Load default entries" : "Hide locked categories"}
+        {key === "loadDefaultEntries" ? "Load default entries" : key === "hideLockedCategories" ? "Hide locked categories" : "Reduce rune motion"}
       </label>)}
+      <label>Entry toast delay (ticks)
+        <input type="number" min="0" step="1" key={summary.config.entryToastDelayTicks ?? "default"}
+          defaultValue={summary.config.entryToastDelayTicks ?? ""} placeholder="Default"
+          onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
+          onBlur={e => {
+            const input = e.currentTarget;
+            if (!input.value || !input.validity.valid) input.value = String(summary.config.entryToastDelayTicks ?? "");
+            else if (input.valueAsNumber !== summary.config.entryToastDelayTicks) {
+              book.write("config", { ...summary.config, entryToastDelayTicks: input.valueAsNumber });
+            }
+          }} />
+      </label>
       <small>Changes require a restart.</small>
     </fieldset>}
   </div>;
 }
 
 const requirementLabels = {
-  advancement: "Advancement", item: "Obtain", structure: "Visit", entry: "Entry", mine: "Mine", craft: "Craft",
+  advancement: "Complete", item: "Collect", structure: "Visit", entry: "Complete", mine: "Mine", craft: "Craft",
 };
 
 function RequirementRow({ row, index, book, snapshot, change, remove }: {
@@ -165,7 +176,7 @@ function RequirementRow({ row, index, book, snapshot, change, remove }: {
   </div>;
 }
 
-export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { snapshot?: Snapshot; catalog: VisualCatalog }) {
+export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?: Snapshot }) {
   const [textureMissing, setTextureMissing] = useState(false);
   const [incomplete, setIncomplete] = useState(false);
   const { draft, entries, summary, busy, dirty, json, confirm } = book;
@@ -215,28 +226,30 @@ export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { 
             <section className="handbook-page-left">
               <h3>Journal Entries</h3>
               <div className="handbook-index">
-                {categories.map(([category, list]) => <details key={category} open={category === data.category}>
-                  <summary>{category || "Uncategorized"}</summary>
-                  {groups(list, "subcategory").sort(([a], [b]) => Number(!!a) - Number(!!b)).map(([sub, group]) =>
-                    <div key={sub}>
-                      {sub && <strong>{sub}</strong>}
-                      {group.map(e => {
-                        const selected = e.id === draft.id;
-                        const requirements = selected ? rows : handbookRequirements(e.data);
-                        const locked = incomplete && requirements.some(row => (row.type ?? "lock") === "lock");
-                        const goal = requirements.some(row => row.type === "goal");
-                        return <button key={e.id} aria-current={selected} onClick={() => open(e)}>
-                          <span>{selected && <span className="handbook-marker">▸</span>}
-                            <span className={locked ? "is-locked-preview" : undefined}>{selected ? data.title : e.data.title}</span>
-                            {goal && <span className={incomplete ? undefined : "handbook-complete"}>{incomplete ? " ○" : " ✓"}</span>}
-                          </span>
-                        </button>;
-                      })}
-                    </div>)}
+                {categories.map(([category, list]) => <details key={category} open>
+                  <summary>{category || "Uncategorized"}
+                    {!incomplete && <span className="handbook-complete">✓</span>}
+                  </summary>
+                  {groups(list, "subcategory").sort(([a], [b]) => Number(!!a) - Number(!!b)).map(([sub, group]) => {
+                    const links = group.map(e => {
+                      const selected = e.id === draft.id;
+                      const requirements = selected ? rows : handbookRequirements(e.data);
+                      const locked = incomplete && requirements.some(row => row.type === "lock");
+                      const goal = requirements.some(row => row.type === "goal");
+                      return <button key={e.id} aria-current={selected} onClick={() => open(e)}>
+                        {selected ? <span className="handbook-marker">▸</span> : goal &&
+                          <span className={incomplete ? "handbook-marker handbook-pending" : "handbook-marker handbook-complete"}>
+                            {incomplete ? "○" : "✓"}
+                          </span>}
+                        <span className={locked ? "is-locked-preview" : undefined}>{selected ? data.title : e.data.title}</span>
+                      </button>;
+                    });
+                    return sub ? <details key={sub} open><summary>{sub}</summary>{links}</details> : links;
+                  })}
                 </details>)}
               </div>
             </section>
-            <section className="handbook-page-right">
+            <section className="handbook-page-right" data-locked={incomplete && rows.some(row => row.type === "lock")}>
               <textarea rows={1} className="handbook-title" aria-label="Title" placeholder="Entry title" value={data.title} onChange={e => update({ title: e.target.value })} />
               <em>{data.category}{data.subcategory && " / " + data.subcategory}</em>
               <textarea rows={1} aria-label="Description" placeholder={incomplete ? "Incomplete description" : "Description"}
@@ -247,13 +260,11 @@ export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { 
                 const counted = supportsAmount(row.class);
                 const item = counted && snapshot?.items.find(item => item.id === row.id);
                 const label = row.displayName || (target && target.data.title) || (item && item.name) || row.id;
-                const amount = row.amount ?? 1;
+                const amount = counted || row.displayName ? row.amount ?? 1 : 1;
                 return <div key={i} title={row.id}>
-                  {counted && <Slot catalog={catalog} ingredient={{ item: row.id }} decorative />}
-                  <span>{requirementLabels[row.class]}: {target
-                    ? <button disabled={busy} onClick={() => open(target)}>{label}</button> : label}
-                    {counted && ` (${incomplete ? 0 : amount}/${amount})`}
-                  </span>
+                  {!row.displayName && requirementLabels[row.class] + " "}
+                  {target ? <button disabled={busy} onClick={() => open(target)}>{label}</button> : label}
+                  {`: ${incomplete ? 0 : amount}/${amount}`}
                 </div>;
               })}</div>
             </section>

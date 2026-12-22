@@ -43,10 +43,17 @@ function configLocation(workspace: WorkspaceConfig) {
 }
 
 function checkConfig(config: HandbookConfig) {
-  if (typeof config?.loadDefaultEntries !== "boolean" || typeof config.hideLockedCategories !== "boolean") {
-    throw new Error("Both handbook settings must be true or false.");
+  if (typeof config?.loadDefaultEntries !== "boolean" || typeof config.hideLockedCategories !== "boolean" ||
+      (config.reduceRuneMotion !== undefined && typeof config.reduceRuneMotion !== "boolean")) {
+    throw new Error("Handbook switches must be true or false.");
   }
-  return { loadDefaultEntries: config.loadDefaultEntries, hideLockedCategories: config.hideLockedCategories };
+  const { loadDefaultEntries, hideLockedCategories, reduceRuneMotion, entryToastDelayTicks } = config;
+  if (entryToastDelayTicks !== undefined && (!Number.isSafeInteger(entryToastDelayTicks) || entryToastDelayTicks < 0)) {
+    throw new Error("Entry toast delay must be a nonnegative integer.");
+  }
+  return { loadDefaultEntries, hideLockedCategories,
+    ...(reduceRuneMotion !== undefined && { reduceRuneMotion }),
+    ...(entryToastDelayTicks !== undefined && { entryToastDelayTicks }) };
 }
 
 function folders(root: string, dir: string) {
@@ -167,7 +174,8 @@ export function saveHandbookConfig(workspace: WorkspaceConfig, config: HandbookC
   const location = configLocation(workspace);
   if (!location) throw new Error("Select a workspace first.");
   const { file } = targets(workspace, location);
-  writeJson(file, checkConfig(config));
+  const existing = location.exists ? readJson(file) as HandbookConfig : {};
+  writeJson(file, { ...existing, ...checkConfig(config) });
   sync(workspace, location);
   return handbookSummary(workspace, mods);
 }

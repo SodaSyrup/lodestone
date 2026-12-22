@@ -1445,8 +1445,9 @@ dialog form, dialog label { display: grid; gap: 8px; }
 }
 .handbook-book :is(input, textarea)::placeholder { color: #7a756f; }
 .handbook-book button:not(.slot):hover:not(:disabled),
-.handbook-index summary:hover, .handbook-index strong:hover,
-.handbook-marker, .handbook-complete { color: #007700; }
+.handbook-index summary:hover, .handbook-marker { color: #007700; }
+.handbook-complete { color: #3fa34d; }
+.handbook-pending { color: #888888; }
 .handbook-book h3 {
   margin: 0 0 6px 24px;
   text-decoration: underline;
@@ -1459,12 +1460,16 @@ dialog form, dialog label { display: grid; gap: 8px; }
 }
 .handbook-index { flex: 1; min-height: 0; overflow-y: auto; }
 .handbook-index summary { cursor: pointer; list-style: none; padding-block: 3px; }
-.handbook-index details > div { padding-left: 12px; }
-.handbook-index strong { display: block; margin-block: 3px; }
-.handbook-book .handbook-index button { display: block; width: 100%; padding-inline: 0; color: #666666; }
-.handbook-book .handbook-index strong ~ button { padding-left: 12px; }
-.handbook-index button > span { position: relative; }
-.handbook-marker { position: absolute; right: 100%; padding-right: 2px; }
+.handbook-index details details { margin-left: 24px; }
+.handbook-index summary .handbook-complete { float: right; }
+.handbook-book .handbook-index button {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding-inline: 24px 0;
+  color: #666666;
+}
+.handbook-marker { position: absolute; left: 0; width: 20px; text-align: right; }
 .handbook-page-right > * { flex-shrink: 0; }
 .handbook-page-right em { color: #666666; }
 .handbook-book .handbook-page-right textarea {
@@ -1479,28 +1484,14 @@ dialog form, dialog label { display: grid; gap: 8px; }
   font: inherit;
   font-weight: 400;
 }
-.handbook-book :is(summary, strong) {
-  text-shadow: 1px 0 0 currentColor;
-}
-.handbook-index .is-locked-preview {
+.handbook-book .handbook-index summary { font-weight: bold; }
+.handbook-index .is-locked-preview,
+.handbook-book .handbook-page-right[data-locked=true] textarea:not(:focus) {
   font-family: "LodestoneMinecraftAlt", "LodestoneMinecraft", var(--mono);
   color: #887766;
 }
-.handbook-book-reqs {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  --slot: 18px;
-}
-.handbook-book-reqs > div {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  line-height: 1.3;
-}
-.handbook-book-reqs > div > span { min-width: 0; }
-.handbook-book-reqs span button:not(.slot) { max-width: 100%; padding: 0; overflow-wrap: anywhere; }
+.handbook-book-reqs { margin-top: 1lh; font-size: 16px; }
+.handbook-book-reqs button:not(.slot) { max-width: 100%; padding: 0; overflow-wrap: anywhere; }
 
 .target-path-bar {
   display: flex;
