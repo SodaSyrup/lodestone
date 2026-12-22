@@ -1368,8 +1368,7 @@ dialog form, dialog label { display: grid; gap: 8px; }
   background: var(--active);
   color: var(--accent);
 }
-.handbook-body { min-width: 0; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); border: 0; padding: 4px; }
-.handbook-editor { container-type: inline-size; }
+.handbook-body { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; gap: 12px; padding: 4px; }
 .handbook-toolbar, .handbook-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .handbook-toolbar { gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .handbook-toolbar .handbook-actions { margin-left: auto; }
@@ -1390,15 +1389,14 @@ dialog form, dialog label { display: grid; gap: 8px; }
 .handbook-segments button { flex: 1; background: transparent; border: 0; color: var(--muted); padding-block: 4px; }
 .handbook-segments button[aria-pressed=true] { background: var(--active); color: #99efb5; }
 .handbook-workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 380px;
-  align-items: start;
-  gap: 20px;
+  display: flex;
+  flex: 1;
+  min-height: 0;
 }
-.handbook-preview { min-width: 0; }
+.handbook-preview { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow-y: auto; }
 .handbook-preview > p, .handbook-card p { color: var(--muted); font-size: 12px; margin: 0; }
 .handbook-preview > p { margin-top: 8px; text-align: center; }
-.handbook-json { min-height: 360px; font: 13px/1.5 var(--mono); background: var(--canvas); }
+.handbook-json { flex: 1; min-width: 0; min-height: 0; font: 13px/1.5 var(--mono); background: var(--canvas); }
 .handbook-inspector, .handbook-card, .handbook-rule-card { display: grid; min-width: 0; gap: 12px; }
 .handbook-card, .handbook-rule-card {
   padding: 16px;
@@ -1425,15 +1423,30 @@ details.handbook-card label { margin-block: 12px; }
 .handbook-inspector .target-path-bar { flex-wrap: wrap; }
 .handbook-inspector .target-path-bar :is(code, .target-source) { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .handbook-inspector .target-path-bar code { flex-basis: 100%; }
+.handbook-inspector {
+  flex: none;
+  width: 400px;
+  align-content: start;
+  border-left: 1px solid var(--line);
+  background: var(--panel);
+  padding: 14px;
+  overflow-y: auto;
+}
 @media (width < 1120px) {
-  .handbook-workspace { grid-template-columns: minmax(0, 1fr); }
+  .handbook-workspace { flex-direction: column; overflow-y: auto; }
+  .handbook-preview { flex: none; overflow-y: visible; }
+  .handbook-json { flex: none; min-height: 360px; }
+  .handbook-inspector { width: 100%; border-left: 0; border-top: 1px solid var(--line); }
 }
-@container (width < 920px) {
-  .handbook-workspace { grid-template-columns: minmax(0, 1fr); }
-}
-.handbook-inspector { width: min(100%, 670px); justify-self: center; }
 .handbook-editor [role=alert], .handbook-sidebar [role=alert] { color: var(--removed); overflow-wrap: anywhere; }
-.handbook-stage { display: flex; justify-content: center; width: 100%; }
+.handbook-stage {
+  display: flex;
+  flex: 1;
+  min-height: min-content;
+  justify-content: center;
+  align-items: center;
+  background: radial-gradient(ellipse at center, #ffffff06, #0003);
+}
 @font-face {
   font-family: "LodestoneMinecraft";
   font-weight: 100 900;
@@ -1450,12 +1463,30 @@ details.handbook-card label { margin-block: 12px; }
 }
 .handbook-book {
   position: relative;
-  width: min(100%, 670px);
   background: transparent;
   color: #6e6a66;
-  font: 16px/1.25 "LodestoneMinecraft", var(--mono);
+  font-family: "LodestoneMinecraft", var(--mono);
+  line-height: 1.25;
   -webkit-font-smoothing: none;
   font-smooth: never;
+}
+.handbook-book[data-scale="2"] {
+  width: min(100%, 670px);
+  font-size: 16px;
+  --hb-indent: 24px;
+  --hb-bold-1: 1px;
+  --hb-bold-2: 1.5px;
+  --hb-letter-bold: 2px;
+  --hb-marker: 20px;
+}
+.handbook-book[data-scale="3"] {
+  width: min(100%, 1005px);
+  font-size: 24px;
+  --hb-indent: 36px;
+  --hb-bold-1: 1.5px;
+  --hb-bold-2: 2.5px;
+  --hb-letter-bold: 3px;
+  --hb-marker: 30px;
 }
 .handbook-book-fallback {
   aspect-ratio: 335 / 220;
@@ -1504,7 +1535,7 @@ details.handbook-card label { margin-block: 12px; }
 .handbook-complete { color: #3fa34d; }
 .handbook-pending { color: #888888; }
 .handbook-book h3 {
-  margin: 0 0 6px 24px;
+  margin: 0 0 6px var(--hb-indent);
   text-decoration: underline;
   text-underline-offset: 4px;
   color: #222222;
@@ -1519,16 +1550,16 @@ details.handbook-card label { margin-block: 12px; }
 .handbook-index::-webkit-scrollbar-thumb, .handbook-page-right::-webkit-scrollbar-thumb { background: rgba(68, 68, 68, 0.5); border-radius: 0; }
 .handbook-index { flex: 1; min-height: 0; overflow-y: auto; }
 .handbook-index summary { cursor: pointer; list-style: none; padding-block: 3px; }
-.handbook-index details details { margin-left: 24px; }
+.handbook-index details details { margin-left: var(--hb-indent); }
 .handbook-index summary .handbook-complete { float: right; }
 .handbook-book .handbook-index button {
   position: relative;
   display: block;
   width: 100%;
-  padding-inline: 24px 0;
+  padding-inline: var(--hb-indent) 0;
   color: #666666;
 }
-.handbook-marker { position: absolute; left: 0; width: 20px; text-align: right; }
+.handbook-marker { position: absolute; left: 0; width: var(--hb-marker); text-align: right; }
 .handbook-page-right > * { flex-shrink: 0; }
 .handbook-page-right em {
   color: #666666;
@@ -1548,8 +1579,8 @@ details.handbook-card label { margin-block: 12px; }
 .handbook-book .handbook-index .handbook-add-entry { color: #7a756f; }
 .handbook-book .handbook-index > .handbook-add-entry { padding-left: 0; }
 .handbook-book .handbook-index .handbook-title-input {
-  margin-left: 24px;
-  width: calc(100% - 24px);
+  margin-left: var(--hb-indent);
+  width: calc(100% - var(--hb-indent));
   color: #111111;
 }
 .handbook-book .handbook-page-right :is(.handbook-title, .handbook-title-input) {
@@ -1570,8 +1601,8 @@ details.handbook-card label { margin-block: 12px; }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  letter-spacing: 2px;
-  text-shadow: 1px 0 0 currentColor, 1.5px 0 0 currentColor;
+  letter-spacing: var(--hb-letter-bold);
+  text-shadow: var(--hb-bold-1) 0 0 currentColor, var(--hb-bold-2) 0 0 currentColor;
   outline: none;
 }
 .handbook-book .handbook-index summary input {
@@ -1587,7 +1618,7 @@ details.handbook-card label { margin-block: 12px; }
   font-family: "LodestoneMinecraftAlt", "LodestoneMinecraft", var(--mono);
   color: #887766;
 }
-.handbook-book-reqs { margin-top: 1lh; font-size: 16px; }
+.handbook-book-reqs { margin-top: 1lh; }
 .handbook-book-reqs button:not(.slot) { max-width: 100%; padding: 0; overflow-wrap: anywhere; }
 
 .target-path-bar {

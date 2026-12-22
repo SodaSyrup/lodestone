@@ -288,6 +288,7 @@ function RequirementRow({ row, index, book, snapshot, catalog, change, remove }:
 
 export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?: Snapshot }) {
   const catalog = useMemo(() => makeCatalog(snapshot), [snapshot]);
+  const [bookScale, setBookScale] = useState<2 | 3>(() => window.innerWidth >= 1500 ? 3 : 2);
   const [textureMissing, setTextureMissing] = useState(false);
   const [incomplete, setIncomplete] = useState(false);
   const { draft, entries, summary, busy, dirty, json, confirm } = book;
@@ -335,6 +336,10 @@ export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?
           }}>Book</button>
           <button disabled={busy} aria-pressed={json} onClick={() => book.setJson(true)}>JSON</button>
         </div>
+        <div className="handbook-segments" role="group" aria-label="Book zoom">
+          <button disabled={json} aria-pressed={bookScale === 2} onClick={() => setBookScale(2)}>2×</button>
+          <button disabled={json} aria-pressed={bookScale === 3} onClick={() => setBookScale(3)}>3×</button>
+        </div>
         <div className="handbook-actions">
           <button disabled={!summary?.defaultTarget} onClick={() => open(undefined, true)}>+ New Entry</button>
           <button className="primary-button" disabled={busy || !dirty} onClick={() => book.write("entry")}>Save{dirty && " •"}</button>
@@ -349,7 +354,7 @@ export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?
         onChange={e => book.setDraft({ ...draft, text: e.target.value })} /> :
         <div className="handbook-preview">
         <div className="handbook-stage">
-          <div className={textureMissing ? "handbook-book handbook-book-fallback" : "handbook-book"}>
+          <div data-scale={bookScale} className={textureMissing ? "handbook-book handbook-book-fallback" : "handbook-book"}>
             <img className="handbook-texture-bg" alt="" src="/api/texture?path=travellers_handbook:gui/journal_background"
               onError={() => setTextureMissing(true)} onLoad={() => setTextureMissing(false)} />
             <img className="handbook-texture-overlay" alt="" src="/api/texture?path=travellers_handbook:gui/journal_overlay"
