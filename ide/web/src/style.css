@@ -1414,7 +1414,7 @@ dialog form, dialog label { display: grid; gap: 8px; }
   user-select: none;
 }
 .handbook-texture-bg { display: block; height: auto; }
-.handbook-texture-overlay { position: absolute; inset: 0; height: 100%; z-index: 1; }
+.handbook-texture-overlay { position: absolute; inset: 0; height: 100%; z-index: 3; }
 .handbook-page-left, .handbook-page-right {
   position: absolute;
   top: 17.27%;
@@ -1430,7 +1430,7 @@ dialog form, dialog label { display: grid; gap: 8px; }
   word-break: break-word;
   overflow-wrap: anywhere;
 }
-.handbook-page-left { left: 16.12%; height: 70%; }
+.handbook-page-left { left: 16.12%; height: 68.18%; }
 .handbook-page-right { left: 53.73%; height: 68.18%; overflow-y: auto; }
 .handbook-book :is(input, textarea, button:not(.slot)) {
   background: transparent;
@@ -1484,7 +1484,13 @@ dialog form, dialog label { display: grid; gap: 8px; }
   font: inherit;
   font-weight: 400;
 }
-.handbook-book .handbook-index summary { font-weight: bold; }
+.handbook-book .handbook-index summary {
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 1px 0 0 currentColor, 2px 0 0 currentColor;
+}
 .handbook-index .is-locked-preview,
 .handbook-book .handbook-page-right[data-locked=true] textarea:not(:focus) {
   font-family: "LodestoneMinecraftAlt", "LodestoneMinecraft", var(--mono);
