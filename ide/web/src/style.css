@@ -1668,3 +1668,12 @@ details.handbook-card label { margin-block: 12px; }
 }
 .override-side.client { color: #78d6fa; background: #33bbee1c; }
 .override-side.server { color: #ffc471; background: #ffac3220; }
+
+.handbook-trigger-badge {
+  color: #99efb5;
+  background: var(--active);
+  border-radius: 12px;
+  padding: 3px 7px;
+  font-size: 11px;
+  white-space: nowrap;
+}

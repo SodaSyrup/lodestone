@@ -973,7 +973,23 @@ export interface HandbookRenameGroupResult {
   summary: HandbookSummary;
 }
 
+export type HandbookTriggerKind = "has_items" | "visit_biome" | "visit_structure" | "kill_entity" | "consume_item" | "enter_dimension";
+
+export interface HandbookTriggerSpec {
+  kind: HandbookTriggerKind;
+  targets: string[];
+  match?: "any" | "all";
+}
+
+export interface HandbookSaveTriggerRequest {
+  advancementId: string;
+  trigger: HandbookTriggerSpec;
+  packBaseDir?: string;
+  rootKind?: "pack" | "instance";
+}
+
 export interface HandbookSummary {
+  advancementTriggers?: Record<string, HandbookTriggerSpec>;
   configTarget?: Pick<HandbookEntry, "relativePath" | "rootKind">;
   detected: boolean;
   modInstalled: boolean;

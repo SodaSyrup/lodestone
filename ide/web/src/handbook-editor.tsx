@@ -1,13 +1,34 @@
 import { fileSource, TargetPathBadge } from "./target-badge";
 import { handbookClasses, handbookRequirements, parseHandbookEntry, supportsAmount, withHandbookRequirements } from "@lodestone/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { HandbookConfig, HandbookEntry, HandbookEntryData, HandbookRequirement, HandbookRenameGroupRequest, HandbookRenameGroupResult, HandbookSummary, Snapshot } from "@lodestone/protocol";
+import type { HandbookTriggerKind, HandbookTriggerSpec, HandbookConfig, HandbookEntry, HandbookEntryData, HandbookRequirement, HandbookRenameGroupRequest, HandbookRenameGroupResult, HandbookSummary, Snapshot } from "@lodestone/protocol";
 import { makeCatalog, Slot, type VisualCatalog } from "./visuals";
 import { postJson } from "./api";
 import { getJson } from "./compare";
 
 const format = (data: HandbookEntryData) => JSON.stringify(data, null, 2);
 const blank = { category: "", title: "", description: "" };
+
+type Triggers = Record<string, HandbookTriggerSpec>;
+interface Draft {
+  entry?: HandbookEntry;
+  id: string;
+  text: string;
+  manualId?: boolean;
+  triggers?: Triggers;
+}
+
+function uniqueId(base: string, ids: Set<string>) {
+  let id = base;
+  for (let n = 2; ids.has(id); n++) id = base + "_" + n;
+  return id;
+}
+
+function entryId(summary: HandbookSummary | undefined, category: string, title: string) {
+  const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  const base = (summary?.defaultTarget?.namespace ?? "kubejs") + ":" + (slug(category) || "general") + "/" + (slug(title) || "new_entry");
+  return uniqueId(base, new Set(summary?.entries.map(e => e.id)));
+}
 
 function parse(text: string): HandbookEntryData {
   return parseHandbookEntry(JSON.parse(text));
@@ -18,12 +39,12 @@ export function useHandbook(workspaceRevision: string, revision: number, separat
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState<{ entry?: HandbookEntry; id: string; text: string }>();
+  const [draft, setDraft] = useState<Draft>();
   const [titleEdit, setTitleEdit] = useState<{ page: "left" | "right"; original: string }>();
   const [json, setJson] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const entries = summary?.entries ?? [];
-  const dirty = !!draft && (!draft.entry || draft.text !== format(draft.entry.data));
+  const dirty = !!draft && (!draft.entry || !!draft.triggers || draft.text !== format(draft.entry.data));
 
   useEffect(() => {
     setSummary(undefined);
@@ -38,7 +59,7 @@ export function useHandbook(workspaceRevision: string, revision: number, separat
       if (controller.signal.aborted) return;
       setSummary(result);
       setDraft(current => {
-        if (!current?.entry || current.text !== format(current.entry.data)) return current;
+        if (!current?.entry || current.triggers || current.text !== format(current.entry.data)) return current;
         const entry = result.entries.find(e => e.id === current.id);
         return entry && { entry, id: entry.id, text: format(entry.data) };
       });
@@ -53,11 +74,7 @@ export function useHandbook(workspaceRevision: string, revision: number, separat
     setJson(false);
     if (create) {
       const category = preset?.category ?? "General";
-      const folder = category.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "general";
-      const base = `${summary?.defaultTarget?.namespace ?? "kubejs"}:${folder}/new_entry`;
-      const ids = new Set(entries.map(e => e.id));
-      let id = base;
-      for (let n = 2; ids.has(id); n++) id = `${base}_${n}`;
+      const id = entryId(summary, category, "");
       setDraft({ id, text: format({ ...blank, category, subcategory: preset?.subcategory }) });
       setTitleEdit({ page: "right", original: "" });
     } else {
@@ -108,10 +125,15 @@ export function useHandbook(workspaceRevision: string, revision: number, separat
         setSummary(await postJson<HandbookSummary>(url, config));
       } else if (draft) {
         const { relativePath, rootKind } = draft.entry ?? {};
-        const [namespace, ...path] = draft.id.split(":");
         const remove = action === "entry/delete";
+        const data = remove ? undefined : parse(draft.text);
+        const id = !draft.entry && !draft.manualId && data ? entryId(summary, data.category, data.title) : draft.id;
+        const [namespace, ...path] = id.split(":");
+        const used = new Set(data && handbookRequirements(data).filter(row => row.class === "advancement").map(row => row.id));
+        const triggers = Object.entries(draft.triggers ?? {}).filter(([id]) => used.has(id))
+          .map(([advancementId, trigger]) => ({ advancementId, trigger }));
         const result = await postJson<HandbookEntry & { reloadError?: string }>(url, remove ? { relativePath, rootKind }
-          : { relativePath, rootKind, namespace, entryPath: path.join(":"), data: parse(draft.text) });
+          : { relativePath, rootKind, namespace, entryPath: path.join(":"), data, triggers });
         notify(remove ? `Deleted ${relativePath}` : `Saved ${result.relativePath}`);
         const entry = remove ? entries.find(e => e.id !== draft.id) : result;
         setDraft(entry && { entry, id: entry.id, text: format(entry.data) });
@@ -235,24 +257,84 @@ const requirementLabels = {
 };
 
 const ruleNames = {
-  advancement: "Earn advancement", item: "Collect item", mine: "Mine block",
-  craft: "Craft item", structure: "Visit structure", entry: "Unlock entry",
+  advancement: "Existing advancement ID", item: "Collect item", mine: "Mine block",
+  craft: "Craft item", structure: "Visit structure", entry: "Unlock another entry",
 };
 
-function RequirementRow({ row, index, book, snapshot, catalog, change, remove }: {
+const triggerNames = {
+  has_items: "Have item or #tag", visit_biome: "Visit biome", visit_structure: "Visit structure",
+  kill_entity: "Kill mob", consume_item: "Eat / consume item", enter_dimension: "Enter dimension",
+};
+
+function RuleOptions({ current }: { current?: HandbookTriggerKind }) {
+  return <>
+    <optgroup label="Handbook rules">
+      {handbookClasses.filter(t => t !== "advancement").map(t => <option key={t} value={t}>{ruleNames[t]}</option>)}
+    </optgroup>
+    <optgroup label="Automatic conditions">
+      {Object.entries(triggerNames).filter(([kind]) => kind !== "visit_structure" || current === kind)
+        .map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+    </optgroup>
+    <optgroup label="Advanced"><option value="advancement">{ruleNames.advancement}</option></optgroup>
+  </>;
+}
+
+function TriggerFields({ spec, snapshot, catalog, list, change }: {
+  spec: HandbookTriggerSpec; snapshot?: Snapshot; catalog: VisualCatalog; list: string;
+  change: (next: HandbookTriggerSpec) => void;
+}) {
+  const { kind, targets } = spec;
+  const multiple = kind === "has_items";
+  const items = multiple || kind === "consume_item";
+  const world = snapshot?.worldgen;
+  const ids = kind === "visit_biome" ? world?.biomes : kind === "visit_structure" ? world?.structures :
+    kind === "enter_dimension" ? [...new Set(["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end", ...(world?.dimensions ?? [])])] : [];
+  return <>
+    {multiple && targets.length > 1 && <div className="handbook-segments" role="group" aria-label="Required items">
+      {(["any", "all"] as const).map(match => <button key={match} aria-pressed={(spec.match ?? "any") === match}
+        onClick={() => change({ ...spec, match })}>{match === "any" ? "Any" : "All"}</button>)}
+    </div>}
+    {targets.map((value, i) => {
+      const query = value.toLowerCase();
+      const tag = items && query.startsWith("#");
+      const options = items ? snapshot?.items : snapshot?.entities;
+      return <div key={i} className="handbook-rule-line">
+        {items && <Slot catalog={catalog} ingredient={!value ? undefined : tag ? { tag: value.slice(1) } : { item: value }} decorative />}
+        <input aria-label={triggerNames[kind] + " " + (i + 1)} list={list + "-" + i} value={value}
+          placeholder={items ? "Find an item or type # for tags" : triggerNames[kind]}
+          onChange={e => change({ ...spec, targets: targets.map((t, j) => i === j ? e.target.value : t) })} />
+        <datalist id={list + "-" + i}>
+          {tag ? snapshot?.tags.filter(t => t.registry === "minecraft:item" && t.id.includes(query.slice(1))).slice(0, 100)
+            .map(t => <option key={t.id} value={"#" + t.id} />)
+            : items || kind === "kill_entity" ? options?.filter(t => t.id.includes(query) || t.name.toLowerCase().includes(query)).slice(0, 100)
+              .map(t => <option key={t.id} value={t.id}>{t.name}</option>)
+            : ids?.filter(id => id.includes(query)).slice(0, 100).map(id => <option key={id} value={id} />)}
+        </datalist>
+        {multiple && targets.length > 1 && <button className="handbook-remove" aria-label="Remove target"
+          onClick={() => change({ ...spec, targets: targets.filter((_, j) => j !== i) })}>×</button>}
+      </div>;
+    })}
+    {multiple && <button onClick={() => change({ ...spec, targets: [...targets, ""] })}>+ Add item or #tag</button>}
+  </>;
+}
+
+function RequirementRow({ row, index, book, snapshot, catalog, change, choose, remove }: {
   row: HandbookRequirement; index: number; book: Book; snapshot?: Snapshot; catalog: VisualCatalog;
+  choose: (kind: string) => void;
   change: (row: HandbookRequirement) => void; remove: () => void;
 }) {
   const { class: type, id } = row;
   const list = "handbook-ids-" + index;
+  const spec = type === "advancement" ? book.draft?.triggers?.[id] ?? book.summary?.advancementTriggers?.[id] : undefined;
   const counted = supportsAmount(type);
   const ids = type === "advancement" ? book.summary?.advancements : snapshot?.worldgen?.structures;
   const query = id.toLowerCase();
   return <div className="handbook-rule-card">
     <div className="handbook-rule-line">
-      <select aria-label="Rule" value={type} onChange={e => change({ class: e.target.value as HandbookRequirement["class"], type: row.type, id: "" })}>
-        {handbookClasses.map(t => <option key={t} value={t}>{ruleNames[t]}</option>)}
+      <select aria-label="Rule" value={spec?.kind ?? type} onChange={e => choose(e.target.value)}>
+        <RuleOptions current={spec?.kind} />
       </select>
+      {spec && <span className="handbook-trigger-badge" title={id}>Auto-trigger</span>}
       <button className="handbook-remove" aria-label="Remove rule" onClick={remove}>×</button>
     </div>
     <div className="handbook-segments" role="group" aria-label="Rule purpose">
@@ -261,7 +343,9 @@ function RequirementRow({ row, index, book, snapshot, catalog, change, remove }:
       <button aria-pressed={row.type === "goal"} onClick={() => change({ ...row, type: "goal" })}>
         <span aria-hidden="true">✓</span> Trackable goal</button>
     </div>
-    {type === "entry" ? <select aria-label="Entry" value={id} onChange={e => change({ ...row, id: e.target.value })}>
+    {spec ? <TriggerFields spec={spec} snapshot={snapshot} catalog={catalog} list={list}
+      change={next => book.setDraft(current => current && ({ ...current, triggers: { ...current.triggers, [id]: next } }))} />
+      : type === "entry" ? <select aria-label="Entry" value={id} onChange={e => change({ ...row, id: e.target.value })}>
       <option value="">Choose an entry</option>
       {id && !book.entries.some(entry => entry.id === id) && <option value={id}>{id} (missing)</option>}
       {book.entries.map(entry => <option key={entry.id} value={entry.id}>
@@ -272,7 +356,7 @@ function RequirementRow({ row, index, book, snapshot, catalog, change, remove }:
       <input aria-label={ruleNames[type]} list={list} placeholder={counted ? "Find an item" : type === "structure" ? "Find a structure" : "Find an advancement"}
         value={id} onChange={e => change({ ...row, id: e.target.value })} />
       <datalist id={list}>{counted
-        ? snapshot?.items.filter(item => item.id.includes(query) || item.name.toLowerCase().includes(query)).slice(0, 100)
+        ? (type === "mine" && snapshot?.blocks?.length ? snapshot.blocks : snapshot?.items)?.filter(item => item.id.includes(query) || item.name.toLowerCase().includes(query)).slice(0, 100)
           .map(item => <option key={item.id} value={item.id}>{item.name}</option>)
         : ids?.filter(value => value.includes(query)).slice(0, 100).map(value => <option key={value} value={value} />)}
       </datalist>
@@ -302,9 +386,24 @@ export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?
   const base = summary?.defaultTarget?.baseRelativeDir.split("/").slice(0, -2).join("/");
   const path = draft.entry?.relativePath ?? `${base}/${namespace}/traveller_entries/${parts.join(":") || "<entry>"}.json`;
   const data: HandbookEntryData = json ? draft.entry?.data ?? blank : JSON.parse(draft.text);
-  const update = (patch: Partial<HandbookEntryData>) => book.setDraft({ ...draft, text: format({ ...data, ...patch }) });
+  const update = (patch: Partial<HandbookEntryData>) => {
+    const next = { ...data, ...patch };
+    const id = draft.entry || draft.manualId ? draft.id : entryId(summary, next.category, next.title);
+    book.setDraft({ ...draft, id, text: format(next) });
+  };
   const rows = handbookRequirements(data);
   const setRows = (next: HandbookRequirement[]) => book.setDraft({ ...draft, text: format(withHandbookRequirements(data, next)) });
+  const choose = (kind: string, index = rows.length) => {
+    const next = [...rows];
+    const type = rows[index]?.type ?? "lock";
+    let triggers = draft.triggers;
+    if (Object.hasOwn(triggerNames, kind)) {
+      const id = uniqueId(draft.id + "_unlock", new Set([...(summary?.advancements ?? []), ...Object.keys(triggers ?? {}), ...rows.map(r => r.id)]));
+      next[index] = { class: "advancement", type, id };
+      triggers = { ...triggers, [id]: { kind: kind as HandbookTriggerKind, targets: [""] } };
+    } else next[index] = { class: kind as HandbookRequirement["class"], type, id: "" };
+    book.setDraft({ ...draft, triggers, text: format(withHandbookRequirements(data, next)) });
+  };
   const categories = groups(entries, "category");
   const addEntry = (category?: string, subcategory?: string) =>
     <button className="handbook-add-entry" disabled={!summary?.defaultTarget || busy}
@@ -331,7 +430,13 @@ export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?
         </div>
         <div className="handbook-segments" role="group" aria-label="View">
           <button disabled={busy} aria-pressed={!json} onClick={() => {
-            try { book.setDraft({ ...draft, text: format(parse(draft.text)) }); book.setJson(false); book.setError(""); }
+            try {
+              const parsed = parse(draft.text);
+              const id = draft.entry || draft.manualId ? draft.id : entryId(summary, parsed.category, parsed.title);
+              book.setDraft({ ...draft, id, text: format(parsed) });
+              book.setJson(false);
+              book.setError("");
+            }
             catch (e) { book.setError((e as Error).message); }
           }}>Book</button>
           <button disabled={busy} aria-pressed={json} onClick={() => book.setJson(true)}>JSON</button>
@@ -433,14 +538,17 @@ export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?
           <section className="handbook-card">
             <h3>How Players Unlock This</h3>
             {!rows.length && <p>Unlocked by default for all players.</p>}
-            {rows.map((row, i) => <RequirementRow key={i} row={row} index={i} book={book} snapshot={snapshot} catalog={catalog}
+            {rows.map((row, i) => <RequirementRow key={i} row={row} index={i} choose={kind => choose(kind, i)} book={book} snapshot={snapshot} catalog={catalog}
               change={next => setRows(rows.map((r, j) => i === j ? next : r))} remove={() => setRows(rows.filter((_, j) => i !== j))} />)}
-            <button onClick={() => setRows([...rows, { class: "advancement", type: "lock", id: "" }])}>+ Add Unlock Rule</button>
+            <select aria-label="Add Unlock Rule" value="" onChange={e => choose(e.target.value)}>
+              <option value="" disabled>+ Add Unlock Rule</option>
+              <RuleOptions />
+            </select>
           </section>
         </>}
-        <details key={draft.entry?.id ?? "new"} className="handbook-card" open={!draft.entry}>
+        <details key={draft.entry?.id ?? "new"} className="handbook-card">
           <summary>File &amp; Entry ID</summary>
-          <label>Entry ID<input readOnly={!!draft.entry} value={draft.id} onChange={e => book.setDraft({ ...draft, id: e.target.value })} /></label>
+          <label>Entry ID<input readOnly={!!draft.entry} value={draft.id} onChange={e => book.setDraft({ ...draft, manualId: true, id: e.target.value })} /></label>
           {target && <TargetPathBadge source={target.packName === "KubeJS" ? "KubeJS" : "OpenLoader · " + target.packName}
             path={path} mirrored={book.separateInstance && target.rootKind === "pack"} />}
         </details>
