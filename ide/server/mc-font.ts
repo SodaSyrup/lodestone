@@ -87,32 +87,71 @@ function glyph({ alpha, width, cellSize }: ReturnType<typeof decodeSheet>, cell:
   const xs: number[] = [], ys: number[] = [];
   const start = (cell >> 4) * cellSize * width + (cell % 16) * cellSize;
   const pixelUnit = 1024 / cellSize, scale = cellSize / 8;
+  const lit = (x: number, y: number) => x >= 0 && x < cellSize && y >= 0 && y < cellSize &&
+    alpha[start + y * width + x] > 127;
+  // Each vertex stores outgoing edges in clockwise order: east, south, west, north.
+  const stride = cellSize + 1;
+  const edges = new Uint8Array(stride * stride);
+  const steps = [1, stride, -1, -stride];
   let rightEdge = 0;
   for (let y = 0; y < cellSize; y++) {
-    const row = start + y * width;
-    const top = 896 - Math.round(y * pixelUnit), bottom = 896 - Math.round((y + 1) * pixelUnit);
-    for (let x = 0; x < cellSize;) {
-      if (alpha[row + x] <= 127) {
-        x++;
-        continue;
-      }
-      const left = Math.round(x * pixelUnit);
-      while (x < cellSize && alpha[row + x] > 127) x++;
-      const right = Math.round(x * pixelUnit);
-      rightEdge = Math.max(rightEdge, x);
-      xs.push(left, right, right, left);
-      ys.push(top, top, bottom, bottom);
+    for (let x = 0; x < cellSize; x++) {
+      if (!lit(x, y)) continue;
+      rightEdge = Math.max(rightEdge, x + 1);
+      const v = y * stride + x;
+      if (!lit(x, y - 1)) edges[v] |= 1;
+      if (!lit(x + 1, y)) edges[v + 1] |= 2;
+      if (!lit(x, y + 1)) edges[v + stride + 1] |= 4;
+      if (!lit(x - 1, y)) edges[v + stride] |= 8;
+    }
+  }
+
+  const ends: number[] = [];
+  const appendContour = (loop: number[]) => {
+    for (let i = 0; i < loop.length; i++) {
+      const vertex = loop[i];
+      const previous = loop[(i + loop.length - 1) % loop.length];
+      const next = loop[(i + 1) % loop.length];
+      if (vertex - previous === next - vertex) continue;
+      xs.push(Math.round((vertex % stride) * pixelUnit));
+      ys.push(896 - Math.round(Math.floor(vertex / stride) * pixelUnit));
+    }
+    ends.push(xs.length - 1);
+  };
+  for (let startVertex = 0; startVertex < edges.length; startVertex++) {
+    while (edges[startVertex]) {
+      let v = startVertex;
+      let direction = Math.log2(edges[v] & -edges[v]);
+      const path: number[] = [];
+      const positions = new Map<number, number>();
+      do {
+        positions.set(v, path.length);
+        path.push(v);
+        edges[v] &= ~(1 << direction);
+        v += steps[direction];
+        // Split a loop if a hole touches its outer boundary at one corner.
+        const index = positions.get(v);
+        if (index !== undefined) {
+          const loop = path.splice(index);
+          for (const vertex of loop) positions.delete(vertex);
+          appendContour(loop);
+        }
+        // At diagonal contacts, turn right to stay on the same lit pixel.
+        const right = (direction + 1) % 4;
+        if (edges[v] & (1 << right)) direction = right;
+        else if (!(edges[v] & (1 << direction))) direction = (direction + 3) % 4;
+      } while (v !== startVertex);
     }
   }
   if (!xs.length) return;
-  const contours = xs.length / 4;
+  const contours = ends.length;
   const bounds = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   const deltas = (points: number[]) => words(...points.map((p, i) => p - (points[i - 1] ?? 0)));
   const data = Buffer.concat([
-    words(contours, ...bounds, ...Array.from({ length: contours }, (_, i) => i * 4 + 3), 0),
+    words(contours, ...bounds, ...ends, 0),
     Buffer.alloc(xs.length, 1), deltas(xs), deltas(ys),
   ]);
-  return { data, bounds, contours, advance: Math.ceil(rightEdge / scale) * 128 + 128 };
+  return { data, bounds, contours, points: xs.length, advance: Math.ceil(rightEdge / scale) * 128 + 128 };
 }
 
 function characterMap(codes: number[]) {
@@ -176,7 +215,7 @@ export function buildMinecraftFont(png: Buffer, asciiFallback?: Buffer) {
   const metrics = [512, 0, 512, 0]; // Empty .notdef and space.
   const offsets = [0, 0, 0];
   const outlines: Buffer[] = [];
-  let size = 0, maxContours = 0, maxAdvance = 512, total = 512;
+  let size = 0, maxPoints = 0, maxContours = 0, maxAdvance = 512, total = 512;
   let left = 1024, bottom = 896, right = 0, top = -128;
   for (let code = 33; code <= 255; code++) {
     const cell = code < 127 ? code : latinCells.get(code);
@@ -187,6 +226,7 @@ export function buildMinecraftFont(png: Buffer, asciiFallback?: Buffer) {
     metrics.push(g.advance, g.bounds[0]);
     total += g.advance;
     maxAdvance = Math.max(maxAdvance, g.advance);
+    maxPoints = Math.max(maxPoints, g.points);
     maxContours = Math.max(maxContours, g.contours);
     left = Math.min(left, g.bounds[0]);
     bottom = Math.min(bottom, g.bounds[1]);
@@ -215,7 +255,7 @@ export function buildMinecraftFont(png: Buffer, asciiFallback?: Buffer) {
     "OS/2": os2, cmap: characterMap(codes), glyf: Buffer.concat(outlines), head,
     hhea: words(1, 0, 896, -128, 0, maxAdvance, left, 128, right, 1, 0, 0, 0, 0, 0, 0, 0, count),
     hmtx: words(...metrics), loca,
-    maxp: words(1, 0, count, maxContours * 4, maxContours, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+    maxp: words(1, 0, count, maxPoints, maxContours, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0),
     name: names(fallback ? "LodestoneMinecraftAlt" : "LodestoneMinecraft"),
     post: Buffer.concat([words(3, 0, 0, 0, -128, 128), Buffer.alloc(20)]),
   });
