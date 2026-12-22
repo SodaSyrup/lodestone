@@ -183,7 +183,6 @@ export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { 
   const rows = handbookRequirements(data);
   const setRows = (next: HandbookRequirement[]) => book.setDraft({ ...draft, text: format(withHandbookRequirements(data, next)) });
   const categories = groups(entries, "category");
-  const position = entries.findIndex(e => e.id === draft.entry?.id);
   const subcategory = <input aria-label="Subcategory" placeholder="Subcategory" value={data.subcategory ?? ""}
     onChange={e => update({ subcategory: e.target.value || undefined })} />;
   return <div className="handbook-editor">
@@ -236,7 +235,6 @@ export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { 
                     </div>)}
                 </details>)}
               </div>
-              <button disabled={position <= 0} onClick={() => open(entries[position - 1])}>← Prev</button>
             </section>
             <section className="handbook-page-right">
               <textarea rows={1} className="handbook-title" aria-label="Title" placeholder="Entry title" value={data.title} onChange={e => update({ title: e.target.value })} />
@@ -258,7 +256,6 @@ export function HandbookBookEditor({ book, open, snapshot, catalog }: Props & { 
                   </span>
                 </div>;
               })}</div>
-              <button disabled={position < 0 || position >= entries.length - 1} onClick={() => open(entries[position + 1])}>Next →</button>
             </section>
           </div>
         </div>}

@@ -1453,8 +1453,6 @@ dialog form, dialog label { display: grid; gap: 8px; }
   text-underline-offset: 4px;
   color: #222222;
 }
-.handbook-book section > button { flex-shrink: 0; margin-top: auto; align-self: flex-start; }
-.handbook-book section + section > button { align-self: flex-end; }
 .handbook-index, .handbook-book textarea {
   scrollbar-width: thin;
   scrollbar-color: rgba(68, 68, 68, 0.45) transparent;
