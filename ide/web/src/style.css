@@ -1369,14 +1369,69 @@ dialog form, dialog label { display: grid; gap: 8px; }
   color: var(--accent);
 }
 .handbook-body { min-width: 0; display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); border: 0; padding: 4px; }
-.handbook-body > button { justify-self: start; }
-.handbook-actions, .handbook-requirement { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+.handbook-editor { container-type: inline-size; }
+.handbook-toolbar, .handbook-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.handbook-toolbar { gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.handbook-toolbar .handbook-actions { margin-left: auto; }
+.handbook-toolbar button, .handbook-inspector :is(button, input, select, textarea) {
+  border-radius: 7px;
+  padding: 6px 10px;
+  box-shadow: none;
+}
+.handbook-delete, .handbook-remove { background: transparent; border-color: transparent; color: var(--muted); }
+.handbook-delete[data-confirm=true], .handbook-delete:hover, .handbook-remove:hover { color: #ff9292; }
+.handbook-segments {
+  display: flex;
+  padding: 3px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.handbook-segments button { flex: 1; background: transparent; border: 0; color: var(--muted); padding-block: 4px; }
+.handbook-segments button[aria-pressed=true] { background: var(--active); color: #99efb5; }
+.handbook-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  align-items: start;
+  gap: 20px;
+}
+.handbook-preview { min-width: 0; }
+.handbook-preview > p, .handbook-card p { color: var(--muted); font-size: 12px; margin: 0; }
+.handbook-preview > p { margin-top: 8px; text-align: center; }
 .handbook-json { min-height: 360px; font: 13px/1.5 var(--mono); background: var(--canvas); }
-.handbook-properties { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); }
-.handbook-properties label { display: grid; gap: 4px; color: var(--muted); }
-.handbook-requirement input { flex: 1 1 120px; }
-.handbook-requirement input[list] { flex: 2 1 190px; }
-.handbook-requirement input[type=number] { flex: 0 1 62px; }
+.handbook-inspector, .handbook-card, .handbook-rule-card { display: grid; min-width: 0; gap: 12px; }
+.handbook-card, .handbook-rule-card {
+  padding: 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.handbook-card h3, .handbook-card summary { margin: 0; font-size: 14px; font-weight: 600; }
+.handbook-card summary { cursor: pointer; }
+.handbook-card label { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: 12px; }
+.handbook-card :is(input, select, textarea) { background: var(--panel); color: #e4e5e9; font-size: 13px; }
+.handbook-card textarea { resize: vertical; }
+.handbook-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.handbook-rule-card { padding: 10px; gap: 9px; background: var(--panel); }
+.handbook-rule-card :is(input, select) { background: var(--card); }
+.handbook-rule-card .handbook-segments { border-radius: 18px; font-size: 12px; }
+.handbook-rule-card .handbook-segments button { border-radius: 15px; padding-inline: 4px; }
+.handbook-rule-line, .handbook-card .handbook-amount { display: flex; align-items: center; gap: 6px; }
+.handbook-rule-line > :is(input, select) { flex: 1; }
+.handbook-rule-line .handbook-remove { font-size: 20px; line-height: 1; }
+.handbook-amount input { width: 62px; }
+details.handbook-card { display: block; }
+details.handbook-card label { margin-block: 12px; }
+.handbook-inspector .target-path-bar { flex-wrap: wrap; }
+.handbook-inspector .target-path-bar :is(code, .target-source) { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.handbook-inspector .target-path-bar code { flex-basis: 100%; }
+@media (width < 1120px) {
+  .handbook-workspace { grid-template-columns: minmax(0, 1fr); }
+}
+@container (width < 920px) {
+  .handbook-workspace { grid-template-columns: minmax(0, 1fr); }
+}
+.handbook-inspector { width: min(100%, 670px); justify-self: center; }
 .handbook-editor [role=alert], .handbook-sidebar [role=alert] { color: var(--removed); overflow-wrap: anywhere; }
 .handbook-stage { display: flex; justify-content: center; width: 100%; }
 @font-face {

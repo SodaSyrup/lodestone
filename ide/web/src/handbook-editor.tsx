@@ -1,7 +1,8 @@
 import { fileSource, TargetPathBadge } from "./target-badge";
 import { handbookClasses, handbookRequirements, parseHandbookEntry, supportsAmount, withHandbookRequirements } from "@lodestone/protocol";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { HandbookConfig, HandbookEntry, HandbookEntryData, HandbookRequirement, HandbookRenameGroupRequest, HandbookRenameGroupResult, HandbookSummary, Snapshot } from "@lodestone/protocol";
+import { makeCatalog, Slot, type VisualCatalog } from "./visuals";
 import { postJson } from "./api";
 import { getJson } from "./compare";
 
@@ -233,32 +234,60 @@ const requirementLabels = {
   advancement: "Complete", item: "Collect", structure: "Visit", entry: "Complete", mine: "Mine", craft: "Craft",
 };
 
-function RequirementRow({ row, index, book, snapshot, change, remove }: {
-  row: HandbookRequirement; index: number; book: Book; snapshot?: Snapshot;
+const ruleNames = {
+  advancement: "Earn advancement", item: "Collect item", mine: "Mine block",
+  craft: "Craft item", structure: "Visit structure", entry: "Unlock entry",
+};
+
+function RequirementRow({ row, index, book, snapshot, catalog, change, remove }: {
+  row: HandbookRequirement; index: number; book: Book; snapshot?: Snapshot; catalog: VisualCatalog;
   change: (row: HandbookRequirement) => void; remove: () => void;
 }) {
   const { class: type, id } = row;
   const list = "handbook-ids-" + index;
-  const ids = type === "entry" ? book.entries.map(e => e.id) : type === "advancement" ? book.summary?.advancements
-    : type === "structure" ? snapshot?.worldgen?.structures : snapshot?.items.map(i => i.id);
-  return <div className="handbook-requirement">
-    <select aria-label="Type" value={type} onChange={e => change({ class: e.target.value as HandbookRequirement["class"], type: row.type, id: "" })}>
-      {handbookClasses.map(t => <option key={t}>{t}</option>)}
-    </select>
-    <select aria-label="Mode" value={row.type ?? "lock"} onChange={e => change({ ...row, type: e.target.value as HandbookRequirement["type"] })}>
-      <option>lock</option><option>goal</option>
-    </select>
-    <input aria-label="Requirement ID" list={list} placeholder="namespace:path" value={id} onChange={e => change({ ...row, id: e.target.value })} />
-    <datalist id={list}>{ids?.filter(value => value.includes(id)).slice(0, 100).map(value => <option key={value} value={value} />)}</datalist>
-    {supportsAmount(type) && <input aria-label="Amount" type="number" min="1" max="2147483647" step="1" value={row.amount ?? ""} placeholder="1"
-      onChange={e => e.target.validity.valid && change({ ...row, amount: e.target.value ? Number(e.target.value) : undefined })} />}
-    <input aria-label="Display name" placeholder="Display name" value={row.displayName ?? ""}
+  const counted = supportsAmount(type);
+  const ids = type === "advancement" ? book.summary?.advancements : snapshot?.worldgen?.structures;
+  const query = id.toLowerCase();
+  return <div className="handbook-rule-card">
+    <div className="handbook-rule-line">
+      <select aria-label="Rule" value={type} onChange={e => change({ class: e.target.value as HandbookRequirement["class"], type: row.type, id: "" })}>
+        {handbookClasses.map(t => <option key={t} value={t}>{ruleNames[t]}</option>)}
+      </select>
+      <button className="handbook-remove" aria-label="Remove rule" onClick={remove}>×</button>
+    </div>
+    <div className="handbook-segments" role="group" aria-label="Rule purpose">
+      <button aria-pressed={(row.type ?? "lock") === "lock"} onClick={() => change({ ...row, type: "lock" })}>
+        <span aria-hidden="true">🔒</span> Unlocks entry</button>
+      <button aria-pressed={row.type === "goal"} onClick={() => change({ ...row, type: "goal" })}>
+        <span aria-hidden="true">✓</span> Trackable goal</button>
+    </div>
+    {type === "entry" ? <select aria-label="Entry" value={id} onChange={e => change({ ...row, id: e.target.value })}>
+      <option value="">Choose an entry</option>
+      {id && !book.entries.some(entry => entry.id === id) && <option value={id}>{id} (missing)</option>}
+      {book.entries.map(entry => <option key={entry.id} value={entry.id}>
+        {entry.data.title || entry.id} · {entry.data.category}
+      </option>)}
+    </select> : <div className="handbook-rule-line">
+      {counted && <Slot catalog={catalog} ingredient={id ? { item: id } : undefined} decorative />}
+      <input aria-label={ruleNames[type]} list={list} placeholder={counted ? "Find an item" : type === "structure" ? "Find a structure" : "Find an advancement"}
+        value={id} onChange={e => change({ ...row, id: e.target.value })} />
+      <datalist id={list}>{counted
+        ? snapshot?.items.filter(item => item.id.includes(query) || item.name.toLowerCase().includes(query)).slice(0, 100)
+          .map(item => <option key={item.id} value={item.id}>{item.name}</option>)
+        : ids?.filter(value => value.includes(query)).slice(0, 100).map(value => <option key={value} value={value} />)}
+      </datalist>
+      {counted && <label className="handbook-amount">×
+        <input aria-label="Amount" type="number" min="1" max="2147483647" step="1" value={row.amount ?? ""} placeholder="1"
+          onChange={e => e.target.validity.valid && change({ ...row, amount: e.target.value ? Number(e.target.value) : undefined })} />
+      </label>}
+    </div>}
+    <input aria-label="Custom label" placeholder="Custom label (optional)" value={row.displayName ?? ""}
       onChange={e => change({ ...row, displayName: e.target.value || undefined })} />
-    <button aria-label="Remove requirement" onClick={remove}>×</button>
   </div>;
 }
 
 export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?: Snapshot }) {
+  const catalog = useMemo(() => makeCatalog(snapshot), [snapshot]);
   const [textureMissing, setTextureMissing] = useState(false);
   const [incomplete, setIncomplete] = useState(false);
   const { draft, entries, summary, busy, dirty, json, confirm } = book;
@@ -294,25 +323,31 @@ export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?
     onChange={e => update({ subcategory: e.target.value || undefined })} />;
   return <div className="handbook-editor">
     <div className="handbook-body" inert={busy}>
-      <div className="handbook-actions">
-        <button disabled={busy || json} aria-pressed={incomplete} onClick={() => setIncomplete(!incomplete)}>
-          {incomplete ? "Incomplete" : "Complete"} Preview</button>
-        <button disabled={busy} aria-pressed={!json} onClick={() => {
-          try { book.setDraft({ ...draft, text: format(parse(draft.text)) }); book.setJson(false); book.setError(""); }
-          catch (e) { book.setError((e as Error).message); }
-        }}>Visual</button>
-        <button disabled={busy} aria-pressed={json} onClick={() => book.setJson(true)}>JSON</button>
-        <button disabled={busy} onClick={() => open(undefined, true)}>+ New Entry</button>
-        <button className="primary-button" disabled={busy || !dirty} onClick={() => book.write("entry")}>Save{dirty && " •"}</button>
-        {draft.entry && <button disabled={busy} onClick={() => confirm ? book.write("entry/delete") : book.setConfirm(true)}>
-          {confirm ? "Confirm delete" : "Delete"}</button>}
-        {confirm && <button disabled={busy} onClick={() => book.setConfirm(false)}>Cancel</button>}
+      <div className="handbook-toolbar">
+        <div className="handbook-segments" role="group" aria-label="Preview">
+          <button disabled={json} aria-pressed={!incomplete} onClick={() => setIncomplete(false)}>Unlocked</button>
+          <button disabled={json} aria-pressed={incomplete} onClick={() => setIncomplete(true)}>Locked</button>
+        </div>
+        <div className="handbook-segments" role="group" aria-label="View">
+          <button disabled={busy} aria-pressed={!json} onClick={() => {
+            try { book.setDraft({ ...draft, text: format(parse(draft.text)) }); book.setJson(false); book.setError(""); }
+            catch (e) { book.setError((e as Error).message); }
+          }}>Book</button>
+          <button disabled={busy} aria-pressed={json} onClick={() => book.setJson(true)}>JSON</button>
+        </div>
+        <div className="handbook-actions">
+          <button disabled={!summary?.defaultTarget} onClick={() => open(undefined, true)}>+ New Entry</button>
+          <button className="primary-button" disabled={busy || !dirty} onClick={() => book.write("entry")}>Save{dirty && " •"}</button>
+          {draft.entry && <button className="handbook-delete" data-confirm={confirm} onClick={() => confirm ? book.write("entry/delete") : book.setConfirm(true)}>
+            {confirm ? "Confirm delete" : "Delete"}</button>}
+          {confirm && <button disabled={busy} onClick={() => book.setConfirm(false)}>Cancel</button>}
+        </div>
       </div>
-      {target && <TargetPathBadge source={target.packName === "KubeJS" ? "KubeJS" : "OpenLoader · " + target.packName}
-        path={path} mirrored={book.separateInstance && target.rootKind === "pack"} />}
       {book.error && <p role="alert">{book.error}</p>}
+      <div className="handbook-workspace">
       {json ? <textarea className="handbook-json" aria-label="Entry JSON" spellCheck={false} value={draft.text}
         onChange={e => book.setDraft({ ...draft, text: e.target.value })} /> :
+        <div className="handbook-preview">
         <div className="handbook-stage">
           <div className={textureMissing ? "handbook-book handbook-book-fallback" : "handbook-book"}>
             <img className="handbook-texture-bg" alt="" src="/api/texture?path=travellers_handbook:gui/journal_background"
@@ -373,23 +408,39 @@ export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?
               })}</div>
             </section>
           </div>
+        </div>
+        <p>Double-click any title, category, or subcategory to rename.</p>
         </div>}
-      <div className="handbook-properties">
-        <label>Entry ID<input readOnly={!!draft.entry} value={draft.id} onChange={e => book.setDraft({ ...draft, id: e.target.value })} /></label>
+      <aside className="handbook-inspector">
         {!json && <>
-          <label>Category<input list="handbook-categories" value={data.category} onChange={e => update({ category: e.target.value })} /></label>
-          <datalist id="handbook-categories">{categories.map(([name]) => <option key={name} value={name} />)}</datalist>
-          <label>Subcategory{subcategory}</label>
-          <label>Incomplete Description<input value={data.incompleteDescription ?? ""}
-            onChange={e => update({ incompleteDescription: e.target.value || undefined })} /></label>
+          <section className="handbook-card">
+            <h3>Organization</h3>
+            <div className="handbook-groups">
+              <label>Category<input list="handbook-categories" value={data.category} onChange={e => update({ category: e.target.value })} /></label>
+              <datalist id="handbook-categories">{categories.map(([name]) => <option key={name} value={name} />)}</datalist>
+              <label>Subcategory{subcategory}</label>
+            </div>
+            <label>Hint Before Completion
+              <textarea rows={2} placeholder="Hint shown while incomplete (optional)" value={data.incompleteDescription ?? ""}
+                onChange={e => update({ incompleteDescription: e.target.value || undefined })} />
+            </label>
+          </section>
+          <section className="handbook-card">
+            <h3>How Players Unlock This</h3>
+            {!rows.length && <p>Unlocked by default for all players.</p>}
+            {rows.map((row, i) => <RequirementRow key={i} row={row} index={i} book={book} snapshot={snapshot} catalog={catalog}
+              change={next => setRows(rows.map((r, j) => i === j ? next : r))} remove={() => setRows(rows.filter((_, j) => i !== j))} />)}
+            <button onClick={() => setRows([...rows, { class: "advancement", type: "lock", id: "" }])}>+ Add Unlock Rule</button>
+          </section>
         </>}
+        <details key={draft.entry?.id ?? "new"} className="handbook-card" open={!draft.entry}>
+          <summary>File &amp; Entry ID</summary>
+          <label>Entry ID<input readOnly={!!draft.entry} value={draft.id} onChange={e => book.setDraft({ ...draft, id: e.target.value })} /></label>
+          {target && <TargetPathBadge source={target.packName === "KubeJS" ? "KubeJS" : "OpenLoader · " + target.packName}
+            path={path} mirrored={book.separateInstance && target.rootKind === "pack"} />}
+        </details>
+      </aside>
       </div>
-      {!json && <>
-        <h3>Requirements &amp; Prerequisites</h3>
-        {rows.map((row, i) => <RequirementRow key={i} row={row} index={i} book={book} snapshot={snapshot}
-          change={next => setRows(rows.map((r, j) => i === j ? next : r))} remove={() => setRows(rows.filter((_, j) => i !== j))} />)}
-        <button disabled={busy} onClick={() => setRows([...rows, { class: "advancement", type: "lock", id: "" }])}>+ Add Requirement</button>
-      </>}
     </div>
   </div>;
 }
