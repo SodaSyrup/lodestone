@@ -1456,8 +1456,12 @@ dialog form, dialog label { display: grid; gap: 8px; }
 }
 .handbook-index, .handbook-book textarea {
   scrollbar-width: thin;
-  scrollbar-color: rgba(68, 68, 68, 0.45) transparent;
+  scrollbar-color: rgba(68, 68, 68, 0.5) transparent;
 }
+.handbook-index::-webkit-scrollbar, .handbook-page-right::-webkit-scrollbar { width: 4px; }
+.handbook-index::-webkit-scrollbar-button, .handbook-page-right::-webkit-scrollbar-button { display: none; }
+.handbook-index::-webkit-scrollbar-track, .handbook-page-right::-webkit-scrollbar-track { background: transparent; }
+.handbook-index::-webkit-scrollbar-thumb, .handbook-page-right::-webkit-scrollbar-thumb { background: rgba(68, 68, 68, 0.5); border-radius: 0; }
 .handbook-index { flex: 1; min-height: 0; overflow-y: auto; }
 .handbook-index summary { cursor: pointer; list-style: none; padding-block: 3px; }
 .handbook-index details details { margin-left: 24px; }
@@ -1471,7 +1475,14 @@ dialog form, dialog label { display: grid; gap: 8px; }
 }
 .handbook-marker { position: absolute; left: 0; width: 20px; text-align: right; }
 .handbook-page-right > * { flex-shrink: 0; }
-.handbook-page-right em { color: #666666; }
+.handbook-page-right em {
+  color: #666666;
+  font-style: italic;
+  font-synthesis: style;
+  display: inline-block;
+  transform: skewX(-10deg);
+  transform-origin: left bottom;
+}
 .handbook-book .handbook-page-right textarea {
   field-sizing: content;
   min-height: 1.45em;
@@ -1490,6 +1501,7 @@ dialog form, dialog label { display: grid; gap: 8px; }
   overflow: hidden;
   text-overflow: ellipsis;
   text-shadow: 1px 0 0 currentColor, 2px 0 0 currentColor;
+  outline: none;
 }
 .handbook-index .is-locked-preview,
 .handbook-book .handbook-page-right[data-locked=true] textarea:not(:focus) {
