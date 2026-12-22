@@ -1,4 +1,4 @@
-import { handbookSummary, saveHandbookEntry, deleteHandbookEntry, saveHandbookConfig } from "./handbook";
+import { handbookSummary, renameHandbookGroup, saveHandbookEntry, deleteHandbookEntry, saveHandbookConfig } from "./handbook";
 import { scanPackContent } from "./pack-content";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -484,8 +484,10 @@ async function post(request: Request, path: string) {
     requireRestart();
     return Response.json(result);
   }
-  if (path === "/api/handbook/entry" || path === "/api/handbook/entry/delete") {
-    const result = path.endsWith("/delete") ? deleteHandbookEntry(workspace, body) : saveHandbookEntry(workspace, body);
+  if (path === "/api/handbook/rename-group" || path === "/api/handbook/entry" || path === "/api/handbook/entry/delete") {
+    const result = path.endsWith("/rename-group") ? renameHandbookGroup(workspace, activeSnapshot().mods, body)
+      : path.endsWith("/delete") ? deleteHandbookEntry(workspace, body) : saveHandbookEntry(workspace, body);
+    if (result && "updated" in result && !result.updated) return Response.json(result);
     let reloadError: string | undefined;
     if (bridge?.live) {
       try {

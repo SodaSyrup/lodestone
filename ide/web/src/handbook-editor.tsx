@@ -1,7 +1,7 @@
 import { fileSource, TargetPathBadge } from "./target-badge";
 import { handbookClasses, handbookRequirements, parseHandbookEntry, supportsAmount, withHandbookRequirements } from "@lodestone/protocol";
-import { useEffect, useState } from "react";
-import type { HandbookConfig, HandbookEntry, HandbookEntryData, HandbookRequirement, HandbookSummary, Snapshot } from "@lodestone/protocol";
+import { useEffect, useRef, useState } from "react";
+import type { HandbookConfig, HandbookEntry, HandbookEntryData, HandbookRequirement, HandbookRenameGroupRequest, HandbookRenameGroupResult, HandbookSummary, Snapshot } from "@lodestone/protocol";
 import { postJson } from "./api";
 import { getJson } from "./compare";
 
@@ -66,6 +66,38 @@ export function useHandbook(workspaceRevision: string, revision: number, separat
     return true;
   }
 
+  async function renameGroup(request: HandbookRenameGroupRequest) {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await postJson<HandbookRenameGroupResult & { reloadError?: string }>("/api/handbook/rename-group", request);
+      setSummary(result.summary);
+      const { category, subcategory, nextName } = request;
+      if (result.updated) setDraft(current => {
+        if (!current) return current;
+        const matches = (data: HandbookEntryData) => data.category === category &&
+          (subcategory === undefined || data.subcategory === subcategory);
+        const entry = current.entry && matches(current.entry.data)
+          ? result.summary.entries.find(e => e.id === current.id) ?? current.entry : current.entry;
+        let data: HandbookEntryData;
+        try {
+          data = JSON.parse(current.text);
+        } catch {
+          return { ...current, entry };
+        }
+        if (!data || !matches(data)) return { ...current, entry };
+        data[subcategory === undefined ? "category" : "subcategory"] = nextName;
+        return { ...current, entry, text: format(data) };
+      });
+      notify(`Updated ${result.updated} handbook ${result.updated === 1 ? "entry" : "entries"}.`);
+      if (result.reloadError) setError(result.reloadError);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function write(action: "config" | "entry" | "entry/delete", config?: HandbookConfig) {
     setBusy(true);
     setError("");
@@ -93,11 +125,49 @@ export function useHandbook(workspaceRevision: string, revision: number, separat
     }
   }
 
-  return { separateInstance, summary, entries, draft, setDraft, titleEdit, setTitleEdit, select, dirty, busy, error, setError, write, json, setJson, confirm, setConfirm };
+  return { renameGroup, separateInstance, summary, entries, draft, setDraft, titleEdit, setTitleEdit, select, dirty, busy, error, setError, write, json, setJson, confirm, setConfirm };
 }
 
 type Book = ReturnType<typeof useHandbook>;
 type Props = { book: Book; open: (entry?: HandbookEntry, create?: boolean) => void };
+
+function GroupHeader({ book, category, subcategory, complete }: {
+  book: Book; category: string; subcategory?: string; complete?: boolean;
+}) {
+  const name = subcategory ?? category;
+  const [editing, setEditing] = useState(false);
+  const toggle = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(toggle.current), []);
+  return <summary title="Double-click to rename" onClick={event => {
+    if (!event.detail) return;
+    event.preventDefault();
+    const details = event.currentTarget.parentElement as HTMLDetailsElement;
+    window.clearTimeout(toggle.current);
+    if (!editing && event.detail === 1) toggle.current = window.setTimeout(() => {
+      details.open = !details.open;
+    }, 300);
+  }} onDoubleClick={event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!book.busy && category.trim()) setEditing(true);
+  }}>
+    {editing ? <input autoFocus aria-label={subcategory === undefined ? "Category name" : "Subcategory name"}
+      defaultValue={name} onFocus={event => event.currentTarget.select()}
+      onClick={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
+      onKeyDown={event => {
+        event.stopPropagation();
+        if (event.key !== "Escape" && event.key !== "Enter") return;
+        event.preventDefault();
+        if (event.key === "Escape") event.currentTarget.value = "";
+        event.currentTarget.blur();
+      }} onBlur={event => {
+        setEditing(false);
+        const nextName = event.currentTarget.value.trim();
+        if (nextName && nextName !== name) book.renameGroup({ category, subcategory, nextName });
+      }} /> : name || "Uncategorized"}
+    {!editing && complete && <span className="handbook-complete">✓</span>}
+  </summary>;
+}
 
 function groups(entries: HandbookEntry[], field: "category" | "subcategory") {
   const map = new Map<string, HandbookEntry[]>();
@@ -253,9 +323,7 @@ export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?
               <h3>Journal Entries</h3>
               <div className="handbook-index">
                 {categories.map(([category, list]) => <details key={category} open>
-                  <summary>{category || "Uncategorized"}
-                    {!incomplete && <span className="handbook-complete">✓</span>}
-                  </summary>
+                  <GroupHeader book={book} category={category} complete={!incomplete} />
                   {groups(list, "subcategory").sort(([a], [b]) => Number(!!a) - Number(!!b)).map(([sub, group]) => {
                     const links = group.map(e => {
                       const selected = e.id === draft.entry?.id;
@@ -273,7 +341,7 @@ export function HandbookBookEditor({ book, open, snapshot }: Props & { snapshot?
                         <span className={locked ? "is-locked-preview" : undefined}>{selected ? data.title : e.data.title}</span>
                       </button>;
                     });
-                    return sub ? <details key={sub} open><summary>{sub}</summary>{links}{addEntry(category, sub)}</details> : links;
+                    return sub ? <details key={sub} open><GroupHeader book={book} category={category} subcategory={sub} />{links}{addEntry(category, sub)}</details> : links;
                   })}
                   {addEntry(category)}
                 </details>)}

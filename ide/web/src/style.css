@@ -1519,6 +1519,14 @@ dialog form, dialog label { display: grid; gap: 8px; }
   text-shadow: 1px 0 0 currentColor, 1.5px 0 0 currentColor;
   outline: none;
 }
+.handbook-book .handbook-index summary input {
+  width: 100%;
+  color: inherit;
+  letter-spacing: inherit;
+  text-shadow: inherit;
+  background: #fff3cc66;
+  border-bottom: 1px solid currentColor;
+}
 .handbook-index .is-locked-preview,
 .handbook-book .handbook-page-right[data-locked=true] :is(.handbook-title, textarea:not(:focus)) {
   font-family: "LodestoneMinecraftAlt", "LodestoneMinecraft", var(--mono);

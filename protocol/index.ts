@@ -962,6 +962,17 @@ export interface HandbookConfig {
   entryToastDelayTicks?: number;
 }
 
+export interface HandbookRenameGroupRequest {
+  category: string;
+  subcategory?: string;
+  nextName: string;
+}
+
+export interface HandbookRenameGroupResult {
+  updated: number;
+  summary: HandbookSummary;
+}
+
 export interface HandbookSummary {
   configTarget?: Pick<HandbookEntry, "relativePath" | "rootKind">;
   detected: boolean;

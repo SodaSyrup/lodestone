@@ -1,7 +1,7 @@
 import { handbookRequirementFields, handbookRequirements, parseHandbookEntry, withHandbookRequirements } from "@lodestone/protocol";
 import { existsSync, lstatSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { HandbookConfig, HandbookEntry, HandbookEntryData, HandbookSummary, ModEntry, WorkspaceConfig } from "@lodestone/protocol";
+import type { HandbookConfig, HandbookEntry, HandbookEntryData, HandbookRenameGroupRequest, HandbookRenameGroupResult, HandbookSummary, ModEntry, WorkspaceConfig } from "@lodestone/protocol";
 import { filePath, instanceRelativePath, isWorkspaceDirectory, mirrorPackFileToInstance, separatePack, workspaceFiles } from "./files";
 import { readJson, writeJson } from "./local-json";
 
@@ -127,6 +127,31 @@ function entryInfo({ rootKind, relativePath }: Location) {
 
 function sync(workspace: WorkspaceConfig, location: Location) {
   if (location.rootKind === "pack") mirrorPackFileToInstance(workspace, location.relativePath, instanceRelativePath(location.relativePath));
+}
+
+export function renameHandbookGroup(workspace: WorkspaceConfig, mods: ModEntry[] | undefined,
+  { category, subcategory, nextName }: HandbookRenameGroupRequest): HandbookRenameGroupResult {
+  if (typeof category !== "string" || !category.trim() ||
+      (subcategory !== undefined && typeof subcategory !== "string")) throw new Error("Invalid handbook group.");
+  if (typeof nextName !== "string" || !nextName.trim() || nextName.includes("\0")) throw new Error("Enter a valid group name.");
+  nextName = nextName.trim();
+  const summary = handbookSummary(workspace, mods);
+  const matches = summary.entries.filter(({ data }) => data.category === category &&
+    (subcategory === undefined || data.subcategory === subcategory));
+  if (!matches.length || nextName === (subcategory ?? category)) return { updated: 0, summary };
+
+  const field = subcategory === undefined ? "category" : "subcategory";
+  const changes = matches.map(entry => {
+    const { file } = targets(workspace, entry);
+    const raw = readJson(file);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Expected a handbook entry.");
+    return { entry, file, data: { ...raw, [field]: nextName } };
+  });
+  for (const { entry, file, data } of changes) {
+    writeJson(file, data);
+    sync(workspace, entry);
+  }
+  return { updated: changes.length, summary: handbookSummary(workspace, mods) };
 }
 
 export function saveHandbookEntry(workspace: WorkspaceConfig, req: Partial<Location> & {
