@@ -251,6 +251,13 @@ function App() {
     return script && script.root === file?.rootKind && script.relativePath === file.path;
   });
   const kubeJsErrorCount = kubeJs?.errors.length ?? 0;
+  function visibleView(view: SidebarView) {
+    if (sidebarOpen && sidebarView === view) return true;
+    if (view === "handbook") return handbook.summary?.detected || handbook.summary?.modInstalled;
+    if (view === "obliterator") return obliterator.summary?.detected || obliterator.summary?.modInstalled;
+    if (view === "kubejs") return kubeJs?.detected || snapshot?.mods?.some(mod => mod.id === "kubejs");
+    return true;
+  }
   const bridgeProblems = output.filter(({ error }) => error);
 
   useEffect(() => {
@@ -888,7 +895,7 @@ function App() {
     </header>
     <div className="workspace">
       <nav className="activity-bar" aria-label="Workbench views">
-        {(Object.keys(sidebarLabels) as SidebarView[]).map((view) => <button key={view}
+        {(Object.keys(sidebarLabels) as SidebarView[]).filter(visibleView).map((view) => <button key={view}
           aria-label={view === "git" ? `Source Control, ${gitCount} changed files` : view === "mods" && modAlertCount > 0
             ? `Mods, ${modUpdateCount} updates, ${orphanCount} orphan libraries` : view === "kubejs" && kubeJsErrorCount > 0
             ? `KubeJS, ${kubeJsErrorCount} script errors` : view === "obliterator" && obliteratorCount > 0
