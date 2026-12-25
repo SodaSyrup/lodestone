@@ -25,7 +25,7 @@ export function ReleaseDialog({ current, git, close, release }: {
   const mergeIntoTarget = canMerge && merge;
   const dirty = git.hasUncommittedChanges ?? git.files.length > 0;
 
-  return <WorkspaceModal title="Release Version" titleId="release-title" className="version-dialog" close={close}>
+  return <WorkspaceModal title="Release version" titleId="release-title" className="version-dialog" close={close}>
     <form onSubmit={async (event) => {
       event.preventDefault();
       if (saving || dirty || !label || !tagName || !targetBranch) return;
@@ -44,7 +44,7 @@ export function ReleaseDialog({ current, git, close, release }: {
         <input required maxLength={80} value={version} disabled={saving}
           onChange={(event) => setVersion(event.target.value)} />
       </label>
-      <label>Git Tag
+      <label>Git tag
         <input required value={tagName} disabled={saving}
           onChange={(event) => setCustomTag(event.target.value)} />
       </label>
@@ -83,7 +83,7 @@ export function ReleaseDialog({ current, git, close, release }: {
       <div className="dialog-actions">
         <button type="button" onClick={close}>Cancel</button>
         <button className="primary-button" disabled={saving || dirty || !label || !tagName || !targetBranch}>
-          {saving ? "Releasing…" : "Release Version"}
+          {saving ? "Releasing…" : "Release version"}
         </button>
       </div>
     </form>

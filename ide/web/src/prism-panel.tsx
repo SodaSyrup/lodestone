@@ -238,20 +238,20 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
           <small id="prism-detected-executable">{list && (list.detectedExecutable
             ? `Auto-detected: ${list.detectedExecutable}` : "No executable detected.")}</small>
         </div>
-        <label htmlFor="prism-data-directory">Prism Data Directory</label>
+        <label htmlFor="prism-data-directory">Prism Data Folder</label>
         <div className="prism-setting">
           <div className="path-input">
             <input id="prism-data-directory" value={settings?.prismRoot ?? ""}
-              placeholder={list?.detectedRoot ?? "Prism data directory"}
+              placeholder={list?.detectedRoot ?? "Prism data folder"}
               aria-describedby="prism-detected-root"
               onChange={(event) => changeSetting("prismRoot", event.target.value)} />
-            <BrowseButton kind="directory" title="Prism Data Directory" startPath={settings?.prismRoot || list?.detectedRoot || ""}
+            <BrowseButton kind="directory" title="Prism Data Folder" startPath={settings?.prismRoot || list?.detectedRoot || ""}
               onSelect={(path) => changeSetting("prismRoot", path)} onError={setError} />
           </div>
           <small id="prism-detected-root">{list && (list.detectedRoot
-            ? `Auto-detected: ${list.detectedRoot}` : "No data directory detected.")}</small>
+            ? `Auto-detected: ${list.detectedRoot}` : "No data folder detected.")}</small>
         </div>
-        <label htmlFor="prism-test-group">Group filter</label>
+        <label htmlFor="prism-test-group">Group Filter</label>
         <input id="prism-test-group" list="prism-groups" value={settings?.prismTestGroup ?? ""} maxLength={80}
           placeholder="All groups" onChange={(event) => changeSetting("prismTestGroup", event.target.value)} />
         <label htmlFor="prism-auto-connect">Auto-connect Bridge when Minecraft starts</label>
@@ -266,7 +266,7 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
         <input id="prism-default-world" list="prism-default-worlds" value={settings?.prismDefaultWorld ?? ""}
           placeholder="World folder name" onChange={(event) => changeSetting("prismDefaultWorld", event.target.value)} />
         <div className="prism-actions">
-          <button>Save Prism Settings</button>
+          <button className="primary-button">Save Prism Settings</button>
           <button type="button" onClick={() => void run(refresh)}>Refresh</button>
         </div>
       </fieldset>
@@ -301,7 +301,7 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
               onChange={(event) => setSearch(event.target.value)} />
           </div>
           {!list && !error && <p role="status">Loading Prism instances…</p>}
-          {list && testGroup && !shown.length && <p>{list.root ? `No instances in group "${testGroup}".` : "Set the Prism Data Directory to find instances."}</p>}
+          {list && testGroup && !shown.length && <p>{list.root ? `No instances in group "${testGroup}".` : "Set the Prism Data Folder to find instances."}</p>}
           {shown.map(({ name, instances }) => <section key={name ?? ""} className="prism-group">
             <h3>{name ?? "Ungrouped"}</h3>
             {instances.map((item) => {

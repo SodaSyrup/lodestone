@@ -1,3 +1,4 @@
+import { Icon } from "./workbench";
 import { useEffect, useState } from "react";
 import type { CliActionResult, ModUpdateEntry, PakkuLoader, PakkuProject, PakkuSummary, PlatformSearchHit, PlatformUpdatesResponse } from "@lodestone/protocol";
 import { postJson } from "./api";
@@ -149,7 +150,7 @@ function PakkuList({ items, onChange, itemLabel, addLabel }: {
       {items.map((item, index) => <li key={JSON.stringify([item, index])}>
         <code>{item}</code>
         <button type="button" aria-label={`Remove ${itemLabel.toLowerCase()} ${item}`}
-          onClick={() => onChange(items.filter((_, position) => position !== index))}>×</button>
+          onClick={() => onChange(items.filter((_, position) => position !== index))}><Icon name="close" /></button>
       </li>)}
     </ul>}
     <div className="prism-actions pakku-input-row">
@@ -256,7 +257,7 @@ export function PakkuDialog({ pakku, close, instancePath, openWorkspace, openSid
         </div>
       </fieldset>
       <fieldset disabled={busy}>
-        <legend>Directory Overrides</legend>
+        <legend>Folder Overrides</legend>
         {summary.detectedOverrideDirs?.length ? <div className="pakku-field-group">
           <span>Detected folders</span>
           <ul className="pakku-list">
@@ -266,7 +267,7 @@ export function PakkuDialog({ pakku, close, instancePath, openWorkspace, openSid
         <div className="pakku-field-group">
           <span>Override paths in pakku.json</span>
           <PakkuList items={draftOverrides ?? summary.overrides ?? []} onChange={setDraftOverrides}
-            itemLabel="Relative directory path" addLabel="Add Directory" />
+            itemLabel="Relative folder path" addLabel="Add Folder" />
         </div>
       </fieldset>
       <fieldset disabled={busy}>

@@ -25,7 +25,7 @@ export function VersionDialog({ current, isRepo, hasManifest, close, create, fre
   const [error, setError] = useState("");
   const label = version.trim();
 
-  return <WorkspaceModal title={freezeOnly ? "Freeze Version" : "New Version"} titleId="version-title"
+  return <WorkspaceModal title={freezeOnly ? "Freeze version" : "New version"} titleId="version-title"
     className="version-dialog" close={close}>
     <form onSubmit={async (event) => {
       event.preventDefault();
