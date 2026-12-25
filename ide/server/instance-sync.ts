@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, createReadStream, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, dirname, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import JSON5 from "json5";
@@ -14,7 +14,17 @@ type Wanted = Pick<RecordInfo, "kind" | "source" | "project"> & { file?: ReturnT
 const folders = ["overrides", ".pakku/overrides", "client-overrides", ".pakku/client-overrides"];
 const manifest = ".lodestone/sync-manifest.json";
 const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
-const sha = (path: string, algorithm = "sha256") => createHash(algorithm).update(readFileSync(path)).digest("hex");
+const hashes = new Map<string, { stamp: string; value: string }>();
+function sha(path: string, algorithm = "sha256") {
+  const { ino, size, mtimeNs, ctimeNs } = lstatSync(path, { bigint: true });
+  const key = algorithm + ":" + path, stamp = [ino, size, mtimeNs, ctimeNs].join(":");
+  const known = hashes.get(key);
+  if (known?.stamp === stamp) return known.value;
+  const value = createHash(algorithm).update(readFileSync(path)).digest("hex");
+  if (hashes.size >= 20000) hashes.clear();
+  hashes.set(key, { stamp, value });
+  return value;
+}
 let queue = Promise.resolve();
 function serialized<T>(task: () => Promise<T>) {
   const result = queue.then(task);
@@ -33,19 +43,25 @@ function checked(root: string, path: string, internal = false) {
   for (const part of path.split("/")) {
     target = join(target, part);
     const info = stat(target);
-    if (info && !info.isDirectory() && (!info.isFile() || info.nlink !== 1)) throw new Error("Unsafe sync path: " + path);
+    if (info && !info.isDirectory() && !info.isFile()) throw new Error("Sync cannot write through a link: " + path);
   }
   return target;
 }
 
+function contains(parent: string, child: string) {
+  const path = relative(parent, child);
+  return !path || (!isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep));
+}
+
 function roots({ packPath, instancePath }: Roots) {
   if (!packPath || !instancePath) throw new Error("Set both workspace paths first.");
-  if (!lstatSync(packPath).isDirectory() || !lstatSync(instancePath).isDirectory()) {
-    throw new Error("Select regular pack and instance folders.");
+  if (!statSync(packPath).isDirectory() || !statSync(instancePath).isDirectory()) {
+    throw new Error("Select a pack folder and an instance folder.");
   }
   const pack = realpathSync(packPath), target = realpathSync(instancePath);
-  if ([relative(pack, target), relative(target, pack)].some(p => !p || (!isAbsolute(p) && p !== ".." && !p.startsWith(".." + sep)))) {
-    throw new Error("Use separate pack and instance folders.");
+  const sources = folders.map(dir => join(pack, dir)).filter(stat);
+  if (pack === target || sources.some(source => contains(source, target) || contains(target, source))) {
+    throw new Error("Use separate pack and instance folders outside the overrides folder.");
   }
   const file = checked(target, manifest, true);
   let records = new Map<string, RecordInfo>();
@@ -156,8 +172,9 @@ export async function planSync(workspace: Roots, mods = true) {
     for (const name of readdirSync(folder)) {
       if (/^(\.git|\.lodestone)$/i.test(name)) continue;
       const source = dir + "/" + name, path = prefix + name;
-      if (lstatSync(checked(pack, source)).isDirectory()) scan(source, path + "/");
-      else wanted.set(path, { kind: "override", source });
+      const entry = lstatSync(join(pack, source));
+      if (entry.isDirectory()) scan(source, path + "/");
+      else if (entry.isFile()) wanted.set(path, { kind: "override", source });
     }
   }
   for (const dir of folders) scan(dir);
@@ -173,20 +190,24 @@ export async function planSync(workspace: Roots, mods = true) {
     try { projects = object(readJson(checked(pack, "pakku-lock.json"))).projects; }
     catch { projects = undefined; }
   }
+  const present = (path: string) => stat(join(target, path));
   const disabled = new Set<string>();
   const lock = Array.isArray(projects) && projects.every(p => Array.isArray(object(p).files));
+  if (mods && !lock && stat(join(pack, "pakku-lock.json"))) {
+    failed.push({ name: "pakku-lock.json", reason: "The lockfile is not valid. Mods were not changed." });
+  }
   if (lock) {
     for (const [path, r] of [...records]) {
       if (r.kind !== "mod") continue;
       if (path.endsWith(".disabled")) {
-        if (stat(checked(target, path))) disabled.add(r.project!);
-        else if (stat(checked(target, path.slice(0, -9)))) {
+        if (present(path)) disabled.add(r.project!);
+        else if (present(path.slice(0, -9))) {
           records.delete(path);
           records.set(path.slice(0, -9), r);
         }
-      } else if (stat(checked(target, path + ".disabled"))) {
+      } else if (present(path + ".disabled")) {
         disabled.add(r.project!);
-        if (!stat(checked(target, path))) {
+        if (!present(path)) {
           records.delete(path);
           records.set(path + ".disabled", r);
         }
@@ -203,15 +224,20 @@ export async function planSync(workspace: Roots, mods = true) {
       }
       const type = string(p.type)?.toUpperCase();
       let path = (type === "RESOURCEPACK" ? "resourcepacks/" : type === "SHADERPACK" ? "shaderpacks/" : "mods/") + file.name;
-      if (disabled.has(project) || stat(checked(target, path + ".disabled"))) path += ".disabled";
+      if (disabled.has(project) || present(path + ".disabled")) path += ".disabled";
       if (wanted.has(path)) {
         failed.push({ name: path, reason: "Multiple pack files use this path." });
       } else wanted.set(path, { kind: "mod", project, file });
     }
   }
   for (const [path, item] of wanted) {
+    if (present(path)?.isSymbolicLink()) {
+      conflicts.push({ path, reason: "instance-changed", canCopy: false });
+      continue;
+    }
     const dest = checked(target, path);
-    const old = records.get(path);
+    // A record from another pack folder does not prove that this pack owns the file.
+    const old = records.get(path)?.foreign ? undefined : records.get(path);
     if (!stat(dest)) { writes.set(path, undefined); continue; }
     if (!stat(dest)?.isFile()) throw new Error("A folder blocks the file " + path);
     const current = info(dest, item, old);
@@ -220,8 +246,7 @@ export async function planSync(workspace: Roots, mods = true) {
     const cachedMatch = old?.lockHash && old.lockHash === hash?.value && old.sha256 === current.sha256;
     const same = source ? sha(source) === current.sha256 || equivalent(source, dest)
       : cachedMatch || (hash && sha(dest, hash.algorithm) === hash.value);
-    if (old?.foreign) conflicts.push({ path, reason: "removed-from-pack", canCopy: false });
-    else if (same) records.set(path, current);
+    if (same) records.set(path, current);
     else if (current.sha256 === old?.sha256) writes.set(path, current.sha256);
     else {
       const unchanged = source ? sha(source) === old?.sha256 : hash && hash.value === old?.lockHash;
@@ -230,6 +255,7 @@ export async function planSync(workspace: Roots, mods = true) {
   }
   for (const [path, old] of records) {
     if (wanted.has(path) || (old.kind === "mod" && !lock)) continue;
+    if (present(path)?.isSymbolicLink()) continue;
     const dest = checked(target, path);
     if (!stat(dest)) records.delete(path);
     else if (!stat(dest)?.isFile()) throw new Error("A folder replaced the file " + path);
@@ -248,7 +274,8 @@ async function duplicates(target: string, wanted: Map<string, Wanted>, records: 
     for (const name of readdirSync(join(target, "mods"))) {
       if (!/\.jar(?:\.disabled)?$/i.test(name)) continue;
       const path = "mods/" + name;
-      const jar = checked(target, path);
+      const jar = join(target, path);
+      if (!stat(jar)?.isFile()) continue;
       const found = (await jarMods(jar, name).catch(() => [])).flatMap(m => m.modId && m.modId !== "lodestone_bridge" ? [m.modId] : []);
       if (wanted.has(path)) found.forEach(id => ids.add(id));
       else if (!records.has(path)) extras.set(path, found);
@@ -282,6 +309,7 @@ export function applySync(workspace: Roots, mods = true, output: Output = () => 
     const result: PakkuSyncResult = { installed: 0, cached: 0, overridesCopied: 0, removed: 0, failed, conflicts };
     const blocked = new Set(conflicts.map(c => wanted.get(c.path)?.project));
     const uncertain = failed.length > 0;
+    const replaced = new Set([...wanted.values()].map(item => item.project));
     for (const failure of failed) output(failure.name + ": " + failure.reason, "stderr");
     try {
       const tasks = plan.writes.entries();
@@ -299,15 +327,16 @@ export function applySync(workspace: Roots, mods = true, output: Output = () => 
             else result.overridesCopied++;
           } catch (error) {
             blocked.add(item.project);
-            failed.push({ name: path, reason: String(error) });
-            output(path + ": " + error, "stderr");
+            const reason = error instanceof Error ? error.message : String(error);
+            failed.push({ name: path, reason });
+            output(path + ": " + reason, "stderr");
           }
         }
       }
       await Promise.all(Array.from({ length: 8 }, install));
       for (const [path, hash] of plan.removals) {
         const old = records.get(path)!;
-        if (old.project && (uncertain || blocked.has(old.project))) continue;
+        if (old.project && (blocked.has(old.project) || (uncertain && !replaced.has(old.project)))) continue;
         const to = checked(target, path);
         if (sha(to) !== hash) throw new Error("File changed during sync.");
         rmSync(to);
@@ -396,7 +425,9 @@ export async function syncDiff(workspace: Roots, path: string) {
   const proc = Bun.spawn(["git", "diff", "--no-index", "--no-ext-diff", "--", checked(pack, source), checked(target, path)], { stdout: "pipe" });
   const diff = await new Response(proc.stdout).text();
   if (await proc.exited > 1) throw new Error("Git could not compare these files.");
-  return /Binary files/.test(diff) ? "Cannot compare binary files." : diff;
+  const start = diff.indexOf("\n@@");
+  if (start < 0) return /^Binary files/m.test(diff) ? "Cannot compare binary files." : "The files have the same content.";
+  return path + "\n- pack\n+ instance" + diff.slice(start);
 }
 
 export async function syncStatus(workspace: WorkspaceConfig) {

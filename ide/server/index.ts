@@ -311,7 +311,7 @@ async function playGame({ restart, force }: { restart: boolean; force: boolean }
       instanceDir: instance.id, world: config.prismDefaultWorld ?? undefined,
     }, cliOutput);
     if (!result.ok) throw new Error(result.stderr.trim() || "Prism could not launch the instance.");
-    return Response.json({ ok: true, message: `Launching ${instance.name}.` + (count ? ` ${count} instance files differ from the pack.` : "") });
+    return Response.json({ ok: true, message: `Launching ${instance.name}.` + (count ? ` ${count} instance ${count === 1 ? "file differs" : "files differ"} from the pack.` : "") });
   } finally {
     gameAction = false;
     publish();
@@ -514,7 +514,7 @@ async function post(request: Request, path: string) {
   const body = await request.json().catch(() => null);
   if (!body || typeof body !== "object" || Array.isArray(body)) return failure("Expected a JSON object.");
   if (path === "/api/handbook/config") {
-    const result = saveHandbookConfig(workspace, body, activeSnapshot().mods);
+    const result = await saveHandbookConfig(workspace, body, activeSnapshot().mods);
     requireRestart();
     return Response.json(result);
   }

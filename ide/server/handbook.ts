@@ -348,12 +348,12 @@ export function deleteHandbookEntry(workspace: WorkspaceConfig, location: Locati
   if (mirror && existsSync(mirror)) unlinkSync(mirror);
 }
 
-export function saveHandbookConfig(workspace: WorkspaceConfig, config: HandbookConfig, mods?: ModEntry[]) {
+export async function saveHandbookConfig(workspace: WorkspaceConfig, config: HandbookConfig, mods?: ModEntry[]) {
   const location = configLocation(workspace);
   if (!location) throw new Error("Select a workspace first.");
   const { file } = targets(workspace, location);
   const existing = location.exists ? readJson(file) as HandbookConfig : {};
   writeJson(file, { ...existing, ...checkConfig(config) });
-  sync(workspace, location);
+  await sync(workspace, location);
   return handbookSummary(workspace, mods);
 }
