@@ -1,3 +1,4 @@
+import { setup, findClientJar, downloadClient } from "./setup";
 import { overrideApplied, syncOverrides, syncPakkuToInstance, syncStatus, resolveSync, syncDiff } from "./instance-sync";
 import { handbookSummary, saveHandbookTrigger, renameHandbookGroup, saveHandbookEntry, deleteHandbookEntry, saveHandbookConfig } from "./handbook";
 import { scanPackContent } from "./pack-content";
@@ -566,6 +567,16 @@ async function post(request: Request, path: string) {
     saveWorkspace(updated, !!workspaceRoot(updated));
     return Response.json(assetSetupStatus(workspace));
   }
+  if (path === "/api/setup/client-jar") return Response.json({ minecraftJarPath: await downloadClient(body.version) });
+  if (path === "/api/setup") {
+    const result = setup(workspace, body);
+    if (!body.preview) {
+      const { packPath, instancePath, prismRoot, minecraftJarPath } = result.workspace;
+      saveWorkspace(loadWorkspaceSettings(result.workspace, { packPath, instancePath, prismRoot, minecraftJarPath }));
+      result.workspace = workspace;
+    }
+    return Response.json(result);
+  }
   if (path === "/api/workspace/browse") return browsePath(body);
   if (path === "/api/workspace") {
     const changes: Partial<WorkspaceConfig> = {};
@@ -606,6 +617,12 @@ async function post(request: Request, path: string) {
     const updated = workspaceRoot(selection) === workspaceRoot(workspace)
       ? selection
       : loadWorkspaceSettings(selection, changes);
+    if (changes.instancePath && !Object.hasOwn(body, "minecraftJarPath")) {
+      try {
+        const { instance } = findPrismInstance(updated.prismRoot, changes.instancePath);
+        if (instance.minecraftVersion) updated.minecraftJarPath = findClientJar(instance.minecraftVersion, updated.prismRoot) ?? updated.minecraftJarPath;
+      } catch (error) { if (!(error instanceof PrismNotFound)) throw error; }
+    }
     saveWorkspace(updated, scan);
     return Response.json(workspace);
   }
@@ -894,7 +911,7 @@ const server = Bun.serve({
         if (url.pathname.startsWith("/api/handbook/") || url.pathname.startsWith("/api/git/") || url.pathname.startsWith("/api/cli/") || url.pathname === "/api/run-configs/execute" || url.pathname === "/api/versions/release" || url.pathname === "/api/reload" || url.pathname.startsWith("/api/bridge/") || url.pathname === "/api/kubejs/insert" || url.pathname === "/api/kubejs/recipe" || url.pathname === "/api/file" || url.pathname === "/api/workspace/browse") {
           server.timeout(request, 0);
         }
-        if (["/api/platforms/check-updates", "/api/prism/instances", "/api/prism/instances/sync-pack"].includes(url.pathname)) {
+        if (["/api/setup/client-jar", "/api/workspace/sync-resolve", "/api/platforms/check-updates", "/api/prism/instances", "/api/prism/instances/sync-pack"].includes(url.pathname)) {
           server.timeout(request, 0);
         }
         return await post(request, url.pathname);
@@ -979,7 +996,7 @@ const server = Bun.serve({
       if (url.pathname === "/api/workspace/sync-diff") return Response.json(await syncDiff(workspace, url.searchParams.get("path") ?? ""));
       if (url.pathname === "/api/workspace") return Response.json(workspace);
       if (url.pathname === "/api/pack/content") return Response.json(scanPackContent(workspace));
-      if (url.pathname === "/api/prism/instances") return Response.json(await listPrismInstances(workspace.prismRoot));
+      if (url.pathname === "/api/prism/instances") return Response.json(await listPrismInstances(url.searchParams.has("root") ? url.searchParams.get("root") || null : workspace.prismRoot));
       if (url.pathname === "/api/platforms/updates") return Response.json(cachedPlatformUpdates(workspace.packPath));
       const projectRoute = /^\/api\/platforms\/project\/([^/]+)$/.exec(url.pathname);
       if (projectRoute) {

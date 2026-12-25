@@ -41,3 +41,6 @@
   color: inherit;
   border: 1px solid #777;
 }
+.asset-setup-input, .asset-setup details { margin: 12px 0; }
+.asset-setup summary { cursor: pointer; margin-bottom: 12px; }
+.asset-setup button[aria-pressed="true"] { border-color: #97ab88; }

@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { platformPaths } from "./platform-paths";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import type { AssetSetupStatus, BlockModelElement, BlockModelFace, DetectedMinecraftJar, ResolvedBlockModel, WorkspaceConfig } from "@lodestone/protocol";
@@ -162,11 +162,10 @@ export function detectMinecraftJars(prismRoot: string | null) {
       found.set(path, { path, version, source, valid: !validateMinecraftJar(path) });
     }
   }
-  for (const root of [prismRoot, join(homedir(), ".local/share/PrismLauncher"),
-    join(homedir(), ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher")]) {
+  for (const root of [prismRoot, ...platformPaths.prism]) {
     if (root) scan(join(root, "libraries/com/mojang/minecraft"), "prism");
   }
-  scan(join(homedir(), ".minecraft/versions"), "minecraft");
+  scan(join(platformPaths.minecraft, "versions"), "minecraft");
   return [...found.values()].sort((a, b) => Number(b.version === "1.21.1") - Number(a.version === "1.21.1") ||
     b.version.localeCompare(a.version, undefined, { numeric: true }));
 }

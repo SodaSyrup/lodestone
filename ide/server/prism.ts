@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { platformPaths } from "./platform-paths";
 import { basename, join, resolve } from "node:path";
 import { BRIDGE_CONNECTION_FILE, type CreatePrismInstanceRequest, type PrismGroupSummary, type PrismInstance, type PrismListResponse, type UpdatePrismInstanceRequest } from "@lodestone/protocol";
 import { object, readJson, string, writeJson } from "./local-json";
@@ -13,7 +13,7 @@ export const prismFlatpakCommand = `flatpak run ${prismFlatpakId}`;
 export async function detectPrismExecutable() {
   const executable = Bun.which("prismlauncher");
   if (executable) return executable;
-  for (const path of ["/usr/bin/prismlauncher", "/usr/local/bin/prismlauncher"]) {
+  for (const path of platformPaths.executables) {
     try {
       if (!statSync(path).isFile()) continue;
       accessSync(path, constants.X_OK);
@@ -33,8 +33,7 @@ export async function detectPrismExecutable() {
 }
 
 function detectPrismRoot() {
-  return [".local/share/PrismLauncher", ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"]
-    .map((path) => join(homedir(), path)).find((path) => existsSync(join(path, "instances"))) ?? null;
+  return platformPaths.prism.find(path => existsSync(join(path, "instances"))) ?? null;
 }
 
 function readGroups(folder: string) {
@@ -94,7 +93,7 @@ function readInstances(root: string | null): PrismGroupSummary[] {
     const minecraftVersion = versions.get("net.minecraft") ?? null;
     const mods = join(instancePath, "mods");
     const installed = bridgeFiles(mods);
-    const built = installed.length && loader && minecraftVersion ? findBridgeJar(loader, minecraftVersion) : undefined;
+    const built = loader && minecraftVersion ? findBridgeJar(loader, minecraftVersion) : undefined;
     let bridgeOutdated: boolean | undefined;
     if (built) {
       const hash = builtHashes.get(built) ?? jarHash(built);
@@ -104,7 +103,7 @@ function readInstances(root: string | null): PrismGroupSummary[] {
     const instance: PrismInstance = {
       id: entry.name, name, instancePath: bridgePath ?? instancePath, hasBridge: !!bridgePath,
       worlds: listWorlds(instancePath),
-      bridgeInstalled: installed.length > 0, bridgeOutdated,
+      bridgeAvailable: !!built, bridgeInstalled: installed.length > 0, bridgeOutdated,
       minMemoryMb: memoryValue(settings.get("MinMemAlloc")),
       maxMemoryMb: memoryValue(settings.get("MaxMemAlloc")),
       javaPath: settings.get("JavaPath"), notes: settings.get("notes"),

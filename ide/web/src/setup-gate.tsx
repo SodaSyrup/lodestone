@@ -1,78 +1,157 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { AssetSetupStatus, DetectedMinecraftJar } from "@lodestone/protocol";
+import type { AssetSetupStatus, PrismInstance, PrismListResponse, WorkspaceConfig } from "@lodestone/protocol";
 import { postJson } from "./api";
 import { BrowseButton } from "./browse-button";
 import { getJson } from "./compare";
 import "./setup-gate.css";
 
-const sources: Record<DetectedMinecraftJar["source"], string> = {
-  prism: "Prism Launcher", minecraft: "Minecraft Launcher", custom: "Custom",
+type Selection = {
+  version: string | null;
+  loader: string | null;
+  pakku: boolean;
+  bridgeAvailable: boolean;
+  needsClientJar?: string;
 };
 
 export function SetupGate({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<AssetSetupStatus>();
-  const [attempt, setAttempt] = useState(0);
-  const [path, setPath] = useState("");
+  const [open, setOpen] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const [assets, setAssets] = useState<AssetSetupStatus>();
+  const [list, setList] = useState<PrismListResponse>();
+  const [filter, setFilter] = useState("");
+  const [root, setRoot] = useState("");
+  const [jar, setJar] = useState("");
+  const [pack, setPack] = useState("");
+  const [name, setName] = useState("");
+  const [instance, setInstance] = useState<PrismInstance>();
+  const [selection, setSelection] = useState<Selection>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
-    void getJson<AssetSetupStatus>("/api/assets/status", controller.signal).then((next) => {
-      if (controller.signal.aborted) return;
-      setStatus(next);
-      setPath(next.minecraftJarPath ?? "");
-      setError(next.error ?? "");
-    }).catch((failure: Error) => {
-      if (!controller.signal.aborted) setError(failure.message);
-    });
-    return () => controller.abort();
-  }, [attempt]);
+    const { signal } = controller;
+    Promise.all([getJson<AssetSetupStatus>("/api/assets/status", signal), getJson<WorkspaceConfig>("/api/workspace", signal)])
+      .then(([status, workspace]) => {
+        setAssets(status);
+        setRoot(workspace.prismRoot ?? "");
+        setJar(status.minecraftJarPath ?? "");
+        setOpen(status.valid && !!(workspace.packPath || workspace.instancePath));
+      }).catch(e => { if (!signal.aborted) setError(e.message); });
+    function change() {
+      setSelection(undefined);
+      setInstance(undefined);
+      setPack("");
+      setError("");
+      setSwitching(true);
+    }
+    window.addEventListener("switch-pack", change);
+    return () => { controller.abort(); window.removeEventListener("switch-pack", change); };
+  }, []);
 
-  async function configure(minecraftJarPath: string) {
+  useEffect(() => {
+    if (!assets || (open && !switching)) return;
+    const controller = new AbortController();
+    getJson<PrismListResponse>("/api/prism/instances?root=" + encodeURIComponent(root), controller.signal)
+      .then(setList).catch(e => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  }, [root, assets, open, switching]);
+
+  async function run(task: () => Promise<void>) {
     setBusy(true);
     setError("");
-    try {
-      setStatus(await postJson<AssetSetupStatus>("/api/assets/jar", { minecraftJarPath }));
-    } catch (failure) {
-      setError((failure as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    try { await task(); } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
   }
 
-  if (status?.configured && status.valid) return children;
+  function choose(folder: string, item?: PrismInstance, finish = false, client = jar, create = false) {
+    return run(async () => {
+      const body = { packPath: folder, instanceDir: item?.id, prismRoot: root, minecraftJarPath: client };
+      const next = await postJson<Selection>("/api/setup", { ...body, preview: true });
+      setSelection(next);
+      setInstance(item);
+      setPack(folder);
+      if (folder !== pack) setName(folder.split(/[\\/]/).filter(Boolean).pop() ?? "");
+      if (!finish && (item || next.pakku)) return;
+      if (next.needsClientJar) return;
+      await postJson("/api/setup", body);
+      if (create) {
+        const result = await postJson<{ id: string; sync?: { failed: unknown[] } }>("/api/prism/instances", {
+          name, loader: next.loader, minecraftVersion: next.version,
+          installBridge: true, installPakkuMods: true, linkAsActive: true,
+        });
+        if (result.sync?.failed.length) {
+          setList(await getJson<PrismListResponse>("/api/prism/instances"));
+          throw new Error("The instance was created. Select it and use Play to retry the sync.");
+        }
+      }
+      window.location.reload();
+    });
+  }
+
+  if (open && !switching) return children;
+  const query = filter.toLowerCase();
+  const missing = selection?.needsClientJar;
   return <main className="asset-setup">
-    <section className="asset-setup-panel" aria-labelledby="asset-setup-title">
-      <h1 id="asset-setup-title">Lodestone</h1>
-      <p>Select a local Minecraft client JAR to load game textures and assets.</p>
-      {!status && !error && <p role="status">Looking for client JARs…</p>}
-      {!status && error && <button onClick={() => { setError(""); setAttempt(attempt + 1); }}>Retry</button>}
-      {status && <fieldset disabled={busy}>
-        <h2>Auto-Detected Client JARs</h2>
-        {status.detectedJars.length === 0 && <p>No client JARs found.</p>}
-        <div className="asset-setup-jars">
-          {status.detectedJars.map((jar) => <button key={jar.path} disabled={!jar.valid}
-            onClick={() => { setPath(jar.path); void configure(jar.path); }}>
-            <strong>{jar.version}</strong>
-            <span className="asset-source">{sources[jar.source]}</span>
-            {!jar.valid && <span>Invalid JAR</span>}
-            <code>{jar.path}</code>
-          </button>)}
+    <section className="asset-setup-panel">
+      <h1>Which pack are you working on?</h1>
+      <fieldset disabled={busy}>
+        <h2>{pack && selection?.pakku ? "Which instance will you use for testing?" : "Prism instances"}</h2>
+        <div className="asset-setup-input">
+          <input type="search" placeholder="Filter instances" value={filter} onChange={e => setFilter(e.target.value)} />
         </div>
-        <form onSubmit={(event) => { event.preventDefault(); void configure(path); }}>
-          <label htmlFor="client-jar">Client JAR path</label>
+        <div className="asset-setup-jars">
+          {list?.groups.map(group => group.instances.filter(item =>
+            [item.name, item.minecraftVersion, item.loader, group.name].some(v => v?.toLowerCase().includes(query)))
+            .map(item => <button key={item.id} aria-pressed={instance?.id === item.id} onClick={() => choose(pack, item)}>
+              <strong>{item.name}</strong> {item.minecraftVersion} {item.loader} · {group.name ?? "Ungrouped"}
+              {!item.bridgeAvailable && <small> · Offline only, no live bridge</small>}
+            </button>))}
+        </div>
+        <h2>{instance ? "My pack source is in another folder" : "Open a pack folder"}</h2>
+        <div className="asset-setup-input">
+          <input aria-label="Pack folder" value={pack} onChange={e => { setPack(e.target.value); setSelection(undefined); setName(e.target.value.split(/[\\/]/).pop() ?? ""); }} />
+          <BrowseButton kind="directory" title="Open a pack folder" startPath={pack} onSelect={path => choose(path, instance)} onError={setError} />
+          <button disabled={!pack && !instance} onClick={() => choose(pack, instance, !!instance || !!selection && !selection.pakku)}>
+            {instance ? "Open " + instance.name : "Open a pack folder"}
+          </button>
+        </div>
+        {selection?.pakku && !instance && <div className="asset-setup-input">
+          <input aria-label="Test instance name" value={name} onChange={e => setName(e.target.value)} />
+          <button disabled={!selection.bridgeAvailable || !name} onClick={() => choose(pack, undefined, true, jar, true)}>Create a test instance</button>
+          <button onClick={() => choose(pack, undefined, true)}>Later</button>
+        </div>}
+        {missing && <p>Select a client JAR for {missing === "unknown" ? "Minecraft" : missing}.{" "}
+          {missing !== "unknown" && <button onClick={() => run(async () => {
+            const result = await postJson<{ minecraftJarPath: string }>("/api/setup/client-jar", { version: missing });
+            setJar(result.minecraftJarPath);
+            await choose(pack, instance, !!instance || !selection?.pakku, result.minecraftJarPath);
+          })}>Download from Mojang</button>}
+        </p>}
+        <details>
+          <summary>Advanced</summary>
+          <label>Prism data folder</label>
           <div className="asset-setup-input">
-            <div className="path-input">
-              <input id="client-jar" value={path} onChange={(event) => setPath(event.target.value)} />
-              <BrowseButton kind="jar" title="Minecraft client JAR" startPath={path} onSelect={setPath} onError={setError} />
-            </div>
-            <button type="submit" disabled={!path.trim()}>Use Client JAR</button>
+            <input value={root} placeholder={list?.detectedRoot ?? ""} onChange={e => setRoot(e.target.value)} />
+            <BrowseButton kind="directory" title="Prism data folder" startPath={root} onSelect={setRoot} onError={setError} />
           </div>
-        </form>
-      </fieldset>}
-      {error && <p className="pack-error" role="alert">{error}</p>}
-      {busy && <p role="status">Checking client JAR…</p>}
+          <label>Client JAR</label>
+          <div className="asset-setup-input">
+            <input value={jar} onChange={e => setJar(e.target.value)} />
+            <BrowseButton kind="jar" title="Minecraft client JAR" startPath={jar} onSelect={setJar} onError={setError} />
+          </div>
+          <div className="asset-setup-jars">{assets?.detectedJars.map(j =>
+            <button key={j.path} disabled={!j.valid} onClick={() => setJar(j.path)}>{j.version} · {j.path}</button>)}</div>
+        </details>
+        <button onClick={() => run(async () => {
+          await postJson("/api/workspace", { packPath: null, instancePath: null });
+          setOpen(true);
+          setSwitching(false);
+        })}>Look around with sample data</button>
+        {switching && <button onClick={() => setSwitching(false)}>Cancel</button>}
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+      {busy && <p role="status">Opening pack…</p>}
     </section>
   </main>;
 }

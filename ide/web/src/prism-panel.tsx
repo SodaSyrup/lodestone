@@ -192,12 +192,10 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
   const currentGroup = groups.find(({ instances }) => instances.some(({ id }) => id === editor));
   const instance = currentGroup?.instances.find(({ id }) => id === editor);
   const query = search.trim().toLowerCase();
-  const shown = testGroup
-    ? groups.filter(({ name }) => name === testGroup)
+  const shown = groups.filter(({ name }) => !testGroup || name === testGroup)
       .map(({ name, instances }) => ({ name, instances: instances.filter((item) =>
         [item.name, item.id, name, item.loader, item.minecraftVersion].some((value) => value?.toLowerCase().includes(query))) }))
-      .filter(({ instances }) => instances.length)
-    : [];
+      .filter(({ instances }) => instances.length);
 
   function changeSetting(key: "prismExecutable" | "prismRoot" | "prismTestGroup" | "prismDefaultWorld", value: string) {
     setSettings((current) => current && { ...current, [key]: value });
@@ -253,9 +251,9 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
           <small id="prism-detected-root">{list && (list.detectedRoot
             ? `Auto-detected: ${list.detectedRoot}` : "No data directory detected.")}</small>
         </div>
-        <label htmlFor="prism-test-group">Test Instance Group</label>
+        <label htmlFor="prism-test-group">Group filter</label>
         <input id="prism-test-group" list="prism-groups" value={settings?.prismTestGroup ?? ""} maxLength={80}
-          placeholder="Lodestone Test" onChange={(event) => changeSetting("prismTestGroup", event.target.value)} />
+          placeholder="All groups" onChange={(event) => changeSetting("prismTestGroup", event.target.value)} />
         <label htmlFor="prism-auto-connect">Auto-connect Bridge when Minecraft starts</label>
         <div>
           <input type="checkbox" id="prism-auto-connect" checked={settings?.autoConnectBridge !== false}
@@ -303,7 +301,6 @@ export function PrismDialog({ close, live, linkedPath, refreshRequest, onWorkspa
               onChange={(event) => setSearch(event.target.value)} />
           </div>
           {!list && !error && <p role="status">Loading Prism instances…</p>}
-          {list && !testGroup && <p>Set a Test Instance Group above to view relevant instances.</p>}
           {list && testGroup && !shown.length && <p>{list.root ? `No instances in group "${testGroup}".` : "Set the Prism Data Directory to find instances."}</p>}
           {shown.map(({ name, instances }) => <section key={name ?? ""} className="prism-group">
             <h3>{name ?? "Ungrouped"}</h3>

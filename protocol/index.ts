@@ -482,6 +482,7 @@ export interface PrismInstance {
   loaderVersion: string | null;
   hasBridge: boolean;
   bridgeInstalled: boolean;
+  bridgeAvailable?: boolean;
   bridgeOutdated?: boolean;
   worlds: string[];
   minMemoryMb?: number;
