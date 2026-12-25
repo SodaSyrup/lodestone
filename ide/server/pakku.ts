@@ -1,9 +1,7 @@
-import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
-import type { PakkuLoader, PakkuProject, PakkuSummary, PakkuSyncResult, WorkspaceConfig } from "@lodestone/protocol";
-import { instanceRelativePath } from "./files";
-import { dataDir, object, readJson, string, writeJson } from "./local-json";
+import { existsSync, lstatSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { PakkuLoader, PakkuProject, PakkuSummary } from "@lodestone/protocol";
+import { object, readJson, string, writeJson } from "./local-json";
 
 const platforms = ["modrinth", "curseforge"];
 const targets = ["multiplatform", ...platforms];

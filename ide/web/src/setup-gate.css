@@ -1,4 +1,5 @@
 .asset-setup {
+  z-index: 1000;
   position: fixed;
   inset: 0;
   overflow: auto;

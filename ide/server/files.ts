@@ -1,5 +1,5 @@
 import { mirror } from "./instance-sync";
-import { constants, copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import type { WorkspaceConfig } from "@lodestone/protocol";
 import { classifyReloadScope } from "./reload-scope";

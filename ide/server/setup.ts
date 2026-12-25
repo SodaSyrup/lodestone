@@ -25,13 +25,13 @@ export function setup(current: WorkspaceConfig, body: Record<string, unknown>) {
   if (packPath && !lstatSync(packPath).isDirectory()) throw new Error("Select a pack folder.");
   const pack = pakkuSummary(packPath);
   const version = instance?.minecraftVersion ?? pack.mcVersions?.[0] ?? null;
-  const loader = instance?.loader ?? pack.loader;
+  const loader = instance ? instance.loader : pack.loader;
   const bridgeAvailable = !!(version && (loader === "neoforge" || loader === "fabric") && findBridgeJar(loader, version));
   const fallback = string(body.minecraftJarPath) ?? current.minecraftJarPath;
   const minecraftJarPath = (version && findClientJar(version, prismRoot)) ||
     (fallback && !validateMinecraftJar(fallback) ? fallback : null);
   const workspace = { ...current, prismRoot, packPath, instancePath: instance?.instancePath ?? null, minecraftJarPath };
-  return { workspace, version, loader, pakku: pack.detected, bridgeAvailable,
+  return { workspace, version, loader, pakku: pack.detected, packName: pack.name, bridgeAvailable,
     needsClientJar: minecraftJarPath ? undefined : version ?? "unknown" };
 }
 

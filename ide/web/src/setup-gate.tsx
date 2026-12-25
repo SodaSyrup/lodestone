@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { AssetSetupStatus, PrismInstance, PrismListResponse, WorkspaceConfig } from "@lodestone/protocol";
 import { postJson } from "./api";
 import { BrowseButton } from "./browse-button";
@@ -9,11 +9,13 @@ type Selection = {
   version: string | null;
   loader: string | null;
   pakku: boolean;
+  packName?: string;
   bridgeAvailable: boolean;
   needsClientJar?: string;
 };
 
 export function SetupGate({ children }: { children: ReactNode }) {
+  const [session, setSession] = useState(0);
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [assets, setAssets] = useState<AssetSetupStatus>();
@@ -52,10 +54,17 @@ export function SetupGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!assets || (open && !switching)) return;
     const controller = new AbortController();
+    setList(undefined);
     getJson<PrismListResponse>("/api/prism/instances?root=" + encodeURIComponent(root), controller.signal)
       .then(setList).catch(e => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
   }, [root, assets, open, switching]);
+
+  function changeRoot(path: string) {
+    setRoot(path);
+    setInstance(undefined);
+    setSelection(undefined);
+  }
 
   async function run(task: () => Promise<void>) {
     setBusy(true);
@@ -71,7 +80,7 @@ export function SetupGate({ children }: { children: ReactNode }) {
       setSelection(next);
       setInstance(item);
       setPack(folder);
-      if (folder !== pack) setName(folder.split(/[\\/]/).filter(Boolean).pop() ?? "");
+      if (folder !== pack || !selection) setName(next.packName ?? folder.split(/[\\/]/).filter(Boolean).pop() ?? "");
       if (!finish && (item || next.pakku)) return;
       if (next.needsClientJar) return;
       await postJson("/api/setup", body);
@@ -89,10 +98,10 @@ export function SetupGate({ children }: { children: ReactNode }) {
     });
   }
 
-  if (open && !switching) return children;
+
   const query = filter.toLowerCase();
   const missing = selection?.needsClientJar;
-  return <main className="asset-setup">
+  return <>{open && <Fragment key={session}>{children}</Fragment>}{(!open || switching) && <main className="asset-setup">
     <section className="asset-setup-panel">
       <h1>Which pack are you working on?</h1>
       <fieldset disabled={busy}>
@@ -132,8 +141,8 @@ export function SetupGate({ children }: { children: ReactNode }) {
           <summary>Advanced</summary>
           <label>Prism data folder</label>
           <div className="asset-setup-input">
-            <input value={root} placeholder={list?.detectedRoot ?? ""} onChange={e => setRoot(e.target.value)} />
-            <BrowseButton kind="directory" title="Prism data folder" startPath={root} onSelect={setRoot} onError={setError} />
+            <input value={root} placeholder={list?.detectedRoot ?? ""} onChange={e => changeRoot(e.target.value)} />
+            <BrowseButton kind="directory" title="Prism data folder" startPath={root} onSelect={changeRoot} onError={setError} />
           </div>
           <label>Client JAR</label>
           <div className="asset-setup-input">
@@ -145,6 +154,7 @@ export function SetupGate({ children }: { children: ReactNode }) {
         </details>
         <button onClick={() => run(async () => {
           await postJson("/api/workspace", { packPath: null, instancePath: null });
+          if (switching) setSession(v => v + 1);
           setOpen(true);
           setSwitching(false);
         })}>Look around with sample data</button>
@@ -153,5 +163,5 @@ export function SetupGate({ children }: { children: ReactNode }) {
       {error && <p role="alert">{error}</p>}
       {busy && <p role="status">Opening pack…</p>}
     </section>
-  </main>;
+  </main>}</>;
 }

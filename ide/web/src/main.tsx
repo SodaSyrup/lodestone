@@ -833,7 +833,11 @@ function App() {
       { label: "Toggle Bottom Panel", shortcut: "Ctrl+J", run: () => setPanelOpen((value) => !value) },
     ] },
     { label: "Workspace", items: [
-      { label: "Switch Pack...", run: () => window.dispatchEvent(new Event("switch-pack")) },
+      { label: "Switch Pack...", run: () => {
+        if ((handbook.dirty || currentFiles.current.some(tab => tab.dirty)) &&
+            !window.confirm("Switching packs will discard unsaved changes. Continue?")) return;
+        window.dispatchEvent(new Event("switch-pack"));
+      } },
       { label: "Workspace Settings...", run: () => setModal("bridge") },
       { label: "Prism Launcher...", run: openPrism },
       { label: "Pakku...", run: openPakku },

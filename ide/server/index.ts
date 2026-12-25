@@ -389,7 +389,7 @@ async function executeRunConfig(config: RunConfig): Promise<RunConfigExecutionRe
         }
         if (workspace !== current) throw new Error("The workspace changed during launch.");
         const result = await launchPrism(workspace, {
-          instanceDir, world: config.world ?? workspace.prismDefaultWorld ?? undefined, background: config.background,
+          instanceDir, updateBridge: false, world: config.world ?? workspace.prismDefaultWorld ?? undefined, background: config.background,
         }, cliOutput);
         if ("running" in result) return { ...identity, ok: true, message: "Prism Launcher started." };
         return { ...identity, ok: result.ok, exitCode: result.exitCode,

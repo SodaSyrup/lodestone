@@ -60,7 +60,7 @@ const metadataFiles = new Set(["fabric.mod.json", "META-INF/neoforge.mods.toml",
 
 const jarCache = new Map<string, { key: string; mods: Promise<DiskMod[]> }>();
 
-function jarMods(path: string, file: string) {
+export function jarMods(path: string, file: string) {
   const stat = lstatSync(path, { bigint: true });
   if (!stat.isFile()) throw new Error("Unsupported archive.");
   const key = `${file}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
@@ -72,7 +72,7 @@ function jarMods(path: string, file: string) {
   return mods;
 }
 
-export async function scanJar(path: string, file: string): Promise<DiskMod[]> {
+async function scanJar(path: string, file: string): Promise<DiskMod[]> {
   const zip = await openPromise(path, { lazyEntries: true, autoClose: false });
   const entries = new Map<string, string>();
   try {

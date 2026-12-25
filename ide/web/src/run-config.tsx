@@ -219,7 +219,7 @@ export function RunConfigDialog({ state, save, close }: {
             <label className="run-config-check">
               <input type="checkbox" checked={selected.syncBeforeLaunch ?? true}
                 onChange={(event) => update({ syncBeforeLaunch: event.target.checked })} />
-              Sync overrides before launch
+              Sync pack and update bridge before launch
             </label>
           </>}
           {selected.kind === "sync_and_reload" && <label>Reload scope
