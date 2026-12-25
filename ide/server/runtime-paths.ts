@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from "node:path";
 import { platformPaths } from "./platform-paths";
 
-export const compiled = /[\\/]\$bunfs[\\/]/.test(import.meta.dir);
+export const compiled = /[\\/](?:\$bunfs|~BUN)[\\/]/.test(import.meta.dir);
 export const runtimeRoot = compiled ? dirname(process.execPath) : import.meta.dir;
 export const webDir = compiled ? join(runtimeRoot, "web") : resolve(runtimeRoot, "../web/dist");
 export const bridgeDir = compiled ? join(runtimeRoot, "bridge") : resolve(runtimeRoot, "../../bridge/versions");
