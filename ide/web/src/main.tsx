@@ -888,7 +888,7 @@ function App() {
             onClick={() => void bridgeAction("refresh")}><span />Live · In Sync</button>
           : <div className="live-status-actions">
             <span className="live-status-pill" title={connection} role="status"><span />Offline</span>
-            {instancePath && <button className="primary" disabled={busy} type="button"
+            {instancePath && <button className="primary-button" disabled={busy} type="button"
               onClick={() => void bridgeAction(retry ?? "boot", !!retry)}>{retry ? "Launch Anyway" : "Play"}</button>}
           </div>}</div>
         <button className="icon-button" aria-label="Toggle Inspector" aria-pressed={inspectorOpen}

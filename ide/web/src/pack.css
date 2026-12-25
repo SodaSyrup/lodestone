@@ -410,3 +410,6 @@
 .gear-value { white-space: nowrap; }
 .gear-bar { min-width: 52px; height: 4px; margin-top: 5px; background: var(--line); border-radius: 2px; }
 .gear-bar div { height: 100%; background: var(--diamond); border-radius: inherit; }
+.sync-panel { min-width: 0; margin: 0; padding: 8px 12px; border: 0; }
+.sync-panel p { margin: 6px 0; overflow-wrap: anywhere; }
+.sync-panel pre { max-height: 240px; margin: 8px 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

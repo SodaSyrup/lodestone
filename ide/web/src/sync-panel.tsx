@@ -28,23 +28,28 @@ export function useSyncChanges(workspace: number, revision: number) {
 
 export function SyncPanel({ rows, error, refresh }: ReturnType<typeof useSyncChanges> & { refresh(): void }) {
   const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const removes = (row: SyncConflict) => row.reason === "removed-from-pack" || row.reason === "duplicate-mod";
   async function resolve(items: SyncConflict[], action: string) {
+    setBusy(true);
     try {
       await postJson("/api/workspace/sync-resolve", { paths: items.map(r => r.path), action });
       setMessage("");
       refresh();
-    } catch (e) { setMessage(String(e)); }
+    } catch (e) { setMessage((e as Error).message); }
+    finally { setBusy(false); }
   }
   async function compare(path: string) {
     try {
       const response = await fetch("/api/workspace/sync-diff?path=" + encodeURIComponent(path));
       const data = await response.json();
       setMessage(response.ok ? data : data.error);
-    } catch (e) { setMessage(String(e)); }
+    } catch (e) { setMessage((e as Error).message); }
   }
   if (error) return <p>{error}</p>;
   if (!rows.length) return <p>No instance changes.</p>;
-  return <div>
+  return <fieldset className="sync-panel" disabled={busy}>
+    <p>Sync kept these instance files. Replaced and removed files go to <code>.lodestone/backups</code> in the instance.</p>
     <button disabled={!rows.some(r => r.canCopy)} onClick={() => resolve(rows.filter(r => r.canCopy), "copy-to-pack")}>Copy All Overrides to Pack</button>
     <button onClick={() => resolve(rows, "use-pack")}>Use All Pack Versions</button>
     {message && <pre>{message}</pre>}
@@ -52,7 +57,7 @@ export function SyncPanel({ rows, error, refresh }: ReturnType<typeof useSyncCha
       <code>{row.path}</code> {reasons[row.reason]}{" "}
       <button onClick={() => compare(row.path)}>Compare</button>
       <button disabled={!row.canCopy} onClick={() => resolve([row], "copy-to-pack")}>Copy to Pack</button>
-      <button onClick={() => resolve([row], "use-pack")}>Use Pack Version</button>
+      <button onClick={() => resolve([row], "use-pack")}>{removes(row) ? "Remove from Instance" : "Use Pack Version"}</button>
     </p>)}
-  </div>;
+  </fieldset>;
 }

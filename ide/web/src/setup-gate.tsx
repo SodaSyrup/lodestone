@@ -87,7 +87,7 @@ export function SetupGate({ children }: { children: ReactNode }) {
       if (create) {
         const result = await postJson<{ id: string; sync?: { failed: unknown[] } }>("/api/prism/instances", {
           name, loader: next.loader, minecraftVersion: next.version,
-          installBridge: true, installPakkuMods: true, linkAsActive: true,
+          installBridge: next.bridgeAvailable, installPakkuMods: true, linkAsActive: true,
         });
         if (result.sync?.failed.length) {
           setList(await getJson<PrismListResponse>("/api/prism/instances"));
@@ -101,6 +101,8 @@ export function SetupGate({ children }: { children: ReactNode }) {
 
   const query = filter.toLowerCase();
   const missing = selection?.needsClientJar;
+  if (!assets) return <main className="asset-setup"><p role={error ? "alert" : "status"}>{error || "Loading…"}
+    {error && <button onClick={() => window.location.reload()}>Retry</button>}</p></main>;
   return <>{open && <Fragment key={session}>{children}</Fragment>}{(!open || switching) && <main className="asset-setup">
     <section className="asset-setup-panel">
       <h1>Which pack are you working on?</h1>
@@ -113,8 +115,8 @@ export function SetupGate({ children }: { children: ReactNode }) {
           {list?.groups.map(group => group.instances.filter(item =>
             [item.name, item.minecraftVersion, item.loader, group.name].some(v => v?.toLowerCase().includes(query)))
             .map(item => <button key={item.id} aria-pressed={instance?.id === item.id} onClick={() => choose(pack, item)}>
-              <strong>{item.name}</strong> {item.minecraftVersion} {item.loader} · {group.name ?? "Ungrouped"}
-              {!item.bridgeAvailable && <small> · Offline only, no live bridge</small>}
+              <strong>{item.name}</strong> {item.minecraftVersion} {item.loader}{group.name && ` · ${group.name}`}
+              {!item.bridgeAvailable && <small>Offline only, no live bridge</small>}
             </button>))}
         </div>
         <h2>{instance ? "My pack source is in another folder" : "Open a pack folder"}</h2>
@@ -127,7 +129,7 @@ export function SetupGate({ children }: { children: ReactNode }) {
         </div>
         {selection?.pakku && !instance && <div className="asset-setup-input">
           <input aria-label="Test instance name" value={name} onChange={e => setName(e.target.value)} />
-          <button disabled={!selection.bridgeAvailable || !name} onClick={() => choose(pack, undefined, true, jar, true)}>Create a test instance</button>
+          <button disabled={!["fabric", "neoforge"].includes(selection.loader ?? "") || !name} onClick={() => choose(pack, undefined, true, jar, true)}>Create a test instance</button>
           <button onClick={() => choose(pack, undefined, true)}>Later</button>
         </div>}
         {missing && <p>Select a client JAR for {missing === "unknown" ? "Minecraft" : missing}.{" "}

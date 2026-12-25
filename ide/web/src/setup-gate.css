@@ -16,7 +16,7 @@
   border: 2px solid #52555a;
   box-shadow: inset -3px -3px #202124, 6px 6px #101113;
 }
-.asset-setup h1 { margin: 0; font-size: clamp(28px, 6vw, 48px); text-shadow: 3px 3px #141517; }
+.asset-setup h1 { margin: 0; font-size: clamp(24px, 4vw, 34px); text-shadow: 3px 3px #141517; }
 .asset-setup h2 { margin: 20px 0 8px; font-size: 15px; }
 .asset-setup fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .asset-setup-jars { display: grid; gap: 8px; max-height: 36vh; overflow: auto; }
