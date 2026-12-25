@@ -52,7 +52,7 @@ export class BridgeClient {
   }
 
   async snapshot(): Promise<Snapshot> {
-    const response = await this.request("/api/snapshot");
+    const response = await this.request("/api/snapshot", undefined, 90000);
     if (!response.ok) throw new Error(`Bridge snapshot request failed (${response.status}).`);
     const snapshot = await response.json() as Snapshot;
     if (snapshot?.metadata?.protocolVersion !== PROTOCOL_VERSION ||
