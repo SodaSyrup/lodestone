@@ -1,9 +1,10 @@
+import { Icon } from "./workbench";
 import { useMemo, useState, type ReactNode } from "react";
 import type { ConfigSpecEntry } from "@lodestone/protocol";
 import { applyConfigChange, parseConfigDocument, type ConfigNode } from "./config-parser";
 
 function label(key: string) {
-  return key.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase());
+  return key.slice(key.indexOf(":") + 1).replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase());
 }
 
 function ListEditor({ items, name, change }: { items: unknown[]; name: string; change: (value: unknown[]) => void }) {
@@ -86,7 +87,7 @@ export function VisualConfigEditor({ filename, content, specs, onChange }: {
             const next = new Set(exceptions);
             if (!next.delete(path)) next.add(path);
             setExceptions(next);
-          }}>{open ? "▾" : "▸"} {label(key)} <code>{path}</code></button>
+          }}><Icon name="chevron" /> {label(key)} <code>{path}</code></button>
           {open && <>{note && <p>{note}</p>}{children}</>}
         </section>);
         continue;

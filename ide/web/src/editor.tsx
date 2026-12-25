@@ -1,7 +1,8 @@
 import { itemRuleLists, matchObliteratorItem, type ObliteratorState, type OpenObliterator } from "./obliterator";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { RecipeEntry, RegistryDetail, RegistryKind, ReloadScope, BlockEntry, KubeJsReference } from "@lodestone/protocol";
-import { CopyKubeJs, RecipeCard, Slot, type KubeJsAction, type SelectEntry, type VisualCatalog } from "./visuals";
+import { PromptDialog, type PromptOptions } from "./prompt-dialog";
+import { RegistryId, CopyKubeJs, RecipeCard, Slot, type KubeJsAction, type SelectEntry, type VisualCatalog } from "./visuals";
 import { Icon, namespace, registryLabels } from "./workbench";
 
 import { getJson } from "./compare";
@@ -13,7 +14,8 @@ export const editorModes = ["Visual", "Split", "JSON"] as const;
 export type EditorMode = typeof editorModes[number];
 
 export function Scope({ scope }: { scope: ReloadScope }) {
-  return <span className={`scope scope-${scope.toLowerCase()}`}>{scope}</span>;
+  const names = { CLIENT_ASSETS: "Client assets", SERVER_DATA: "Server data", WORLD_RESTART: "World restart", GAME_RESTART: "Game restart" };
+  return <span className={`scope scope-${scope.toLowerCase()}`}>{names[scope]}</span>;
 }
 
 export function JsonPane({ entry }: { entry: RegistryDetail["entry"] | BlockEntry }) {
@@ -69,7 +71,7 @@ function ObliteratorActions({ id, state }: { id: string; state: ObliteratorState
   if (!summary) return null;
   const matches = itemRuleMatches(id, state);
   return <div className="obliterator-item-actions" role="group" aria-label="Item Obliterator">
-    <strong>Item Obliterator</strong>
+    <strong>Obliterator</strong>
     <div className="obliterator-buttons">
       {itemRuleLists.map(([list, , label], index) => {
         const exact = summary.config[list].includes(id);
@@ -103,6 +105,9 @@ function ObliteratorReferences({ id, state, open }: { id: string; state: Obliter
 }
 
 export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, select, onKubeJsAction, openRecipeWizard, obliterator }: DetailProps) {
+  const [prompt, setPrompt] = useState<PromptOptions>();
+  const [copyStatus, setCopyStatus] = useState("");
+  useEffect(() => { setCopyStatus(""); setPrompt(undefined); }, [entry.id]);
   const recipe = "type" in entry ? entry : undefined;
   const item = "name" in entry ? entry : undefined;
   const tag = "entries" in entry ? entry : undefined;
@@ -117,34 +122,36 @@ export function VisualEditor({ detail: { entry, tags, recipes }, kind, catalog, 
       <div>
         <div className="eyebrow">{registryLabels[kind]}</div>
         <h1>{item?.name ?? output?.name ?? entry.id}</h1>
-        <code>{entry.id}</code>
+        <code><RegistryId id={entry.id} /></code>
+        <button className="recipe-copy-id" title="Copy registry ID" onClick={async () => {
+          try { await navigator.clipboard.writeText(entry.id); setCopyStatus("Copied"); }
+          catch { setCopyStatus("Copy failed"); }
+        }}>Copy ID</button>
+        <small role="status">{copyStatus}</small>
         {item && <ObliteratorBadges id={item.id} state={obliterator} />}
       </div>
       {recipe && <CopyKubeJs key={recipe.id} id={recipe.id} onKubeJsAction={onKubeJsAction}
         onEdit={() => openRecipeWizard({ initial: recipe })} />}
-      {tag?.registry === "minecraft:item" && onKubeJsAction && <button className="entry-kubejs-action" onClick={() => {
-        const id = window.prompt("Item ID", tag.entries[0] ?? "minecraft:stone")?.trim();
-        if (id) void onKubeJsAction({ action: "add_tag", id, tagId: tag.id });
-      }}>Add Item in KubeJS</button>}
-      {item && <button className="entry-kubejs-action" onClick={() => openRecipeWizard({ outputItem: item.id })}>+ New Recipe</button>}
-      {item && onKubeJsAction && <ObliteratorActions id={item.id} state={obliterator} />}
+      {tag?.registry === "minecraft:item" && onKubeJsAction && <button className="entry-kubejs-action" onClick={() =>
+        setPrompt({ label: "Item ID", initial: tag.entries[0] ?? "minecraft:stone", action: "Add item",
+          submit: id => void onKubeJsAction({ action: "add_tag", id: id.trim(), tagId: tag.id }) })}>Add item in KubeJS</button>}
+      {item && <div className="kubejs-actions item-kubejs-actions" role="group" aria-label="Item actions">
+        <button className="primary-button" onClick={() => openRecipeWizard({ outputItem: item.id })}>New recipe</button>
+        {onKubeJsAction && <>
+          <button onClick={() => void onKubeJsAction({ action: "remove_output", id: item.id })}>Remove recipes</button>
+          <button onClick={() => setPrompt({ label: "Tooltip text", initial: "Custom tooltip", action: "Add tooltip",
+            submit: tooltip => void onKubeJsAction({ action: "add_tooltip", id: item.id, tooltip }) })}>Add tooltip</button>
+          <button onClick={() => setPrompt({ label: "Item tag ID", initial: "c:custom", action: "Add to tag",
+            submit: tagId => void onKubeJsAction({ action: "add_tag", id: item.id, tagId: tagId.trim() }) })}>Add to tag</button>
+          <ObliteratorActions id={item.id} state={obliterator} />
+        </>}
+      </div>}
     </header>
-    {item && onKubeJsAction && <div className="kubejs-actions item-kubejs-actions" role="group" aria-label="KubeJS actions">
-      <strong>KubeJS</strong>
-      <button onClick={() => void onKubeJsAction({ action: "remove_output", id: item.id })}>Remove Recipes</button>
-      <button onClick={() => {
-        const tooltip = window.prompt("Tooltip text", "Custom tooltip");
-        if (tooltip !== null) void onKubeJsAction({ action: "add_tooltip", id: item.id, tooltip });
-      }}>Add Tooltip</button>
-      <button onClick={() => {
-        const tagId = window.prompt("Item tag ID", "c:custom")?.trim();
-        if (tagId) void onKubeJsAction({ action: "add_tag", id: item.id, tagId });
-      }}>Add to Tag</button>
-    </div>}
+    {prompt && <PromptDialog {...prompt} close={() => setPrompt(undefined)} />}
     <section className="editor-card">
       <h2>Properties</h2>
       <dl className="properties">
-        <dt>Registry ID</dt><dd><code>{entry.id}</code></dd>
+        <dt>Registry ID</dt><dd><code><RegistryId id={entry.id} /></code></dd>
         {item && <><dt>Max stack size</dt><dd>{item.maxStackSize}</dd></>}
         {tag && <><dt>Registry</dt><dd><code>{tag.registry}</code></dd><dt>Members</dt><dd>{tag.entries.length}</dd></>}
         {recipe && <><dt>Recipe type</dt><dd><code>{recipe.type}</code></dd>
@@ -226,10 +233,10 @@ export function Inspector({ detail: { entry, tags, recipes }, kind, catalog, sel
     <section className="inspector-section">
       <h2>Metadata</h2>
       <dl className="metadata">
-        <dt>Registry ID</dt><dd><code>{entry.id}</code></dd>
+        <dt>Registry ID</dt><dd><code><RegistryId id={entry.id} /></code></dd>
         <dt>Mod namespace</dt><dd><code>{namespace(entry.id)}</code></dd>
         {item?.modId && item.modId !== namespace(entry.id) && <><dt>Mod ID</dt><dd><code>{item.modId}</code></dd></>}
-        <dt>Reload scope</dt><dd>{scope ? <Scope scope={scope} /> : "Unavailable"}</dd>
+        {scope && <><dt>Applies after</dt><dd><Scope scope={scope} /></dd></>}
       </dl>
     </section>
     {item && <ObliteratorReferences id={item.id} state={obliterator} open={openObliterator} />}
@@ -237,7 +244,7 @@ export function Inspector({ detail: { entry, tags, recipes }, kind, catalog, sel
     <section className="inspector-section">
       <h2>Related Tags <span>{tags.length}</span></h2>
       {tags.map((tag) => <button className="reference-link" key={`${tag.registry}|${tag.id}`}
-        onClick={() => select("tags", tag.id, tag.registry)}><Icon name="tags" /><code>{tag.id}</code></button>)}
+        onClick={() => select("tags", tag.id, tag.registry)}><Icon name="tags" /><code><RegistryId id={tag.id} /></code></button>)}
       {!tags.length && <p>No related tags.</p>}
     </section>
     <section className="inspector-section">

@@ -105,12 +105,22 @@ function ItemIcon({ id, revision, fallback }: { id: string; revision: string; fa
     src={`/api/icon?${new URLSearchParams({ item: id, v: revision })}`} onError={() => setFailed(true)} />;
 }
 
+export function RegistryId({ id }: { id: string }) {
+  return id.split(/(?<=[:/_])/).map((part, index) => <span key={index}>{index > 0 && <wbr />}{part}</span>);
+}
+
+export function WorkstationArrow() {
+  const [failed, setFailed] = useState(false);
+  return <span className="workstation-arrow" aria-hidden="true">{failed ? "→" :
+    <img alt="" src="/api/texture?path=minecraft:gui/sprites/container/furnace/burn_progress" onError={() => setFailed(true)} />}</span>;
+}
+
 export function CopyKubeJs({ id, onKubeJsAction, onEdit }: { id: string; onKubeJsAction?: KubeJsAction; onEdit?: () => void }) {
   const [message, setMessage] = useState("");
   const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(reset.current), []);
   return <div className="recipe-copy">
-    <div className="kubejs-actions"><button type="button" onClick={async () => {
+    <div className="kubejs-actions"><button type="button" title="Copy KubeJS" aria-label="Copy KubeJS" onClick={async () => {
       try {
         await navigator.clipboard.writeText(`event.remove({ id: ${JSON.stringify(id)} })`);
         setMessage("Copied KubeJS");
@@ -120,10 +130,10 @@ export function CopyKubeJs({ id, onKubeJsAction, onEdit }: { id: string; onKubeJ
         clearTimeout(reset.current);
         setMessage("Could not copy KubeJS.");
       }
-    }}>Copy KubeJS</button>
-      {onEdit && <button type="button" onClick={onEdit}>Edit in KubeJS</button>}
-      {onKubeJsAction && <button type="button" onClick={() =>
-        void onKubeJsAction({ action: "remove_recipe", id })}>Remove in KubeJS</button>}
+    }}>Copy</button>
+      {onEdit && <button type="button" title="Edit in KubeJS" aria-label="Edit in KubeJS" onClick={onEdit}>Edit</button>}
+      {onKubeJsAction && <button type="button" title="Remove in KubeJS" aria-label="Remove in KubeJS" onClick={() =>
+        void onKubeJsAction({ action: "remove_recipe", id })}>Remove</button>}
     </div>
     <span role="status">{message}</span>
   </div>;
@@ -222,13 +232,13 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
     onContextMenu={(event) => editAnywhere?.openRecipeMenu(event, recipe)}>
     <div className="recipe-heading">
       <div>
-        {onOpen ? <button className="recipe-link" onClick={onOpen}>{recipe.id}</button> : <strong>{heading ?? recipe.id}</strong>}
+        {onOpen ? <button className="recipe-link" onClick={onOpen}><RegistryId id={recipe.id} /></button> : <strong>{heading ?? recipe.id}</strong>}
         {container && <small>{type.replaceAll("_", " ")}</small>}
         {furnace && <small className="recipe-processing-time">
           {cookingSeconds.toFixed(1)}s · {cookingTime}t{experience > 0 && ` · ${experience} XP`}
         </small>}
       </div>
-      {showCopy && <CopyKubeJs id={recipe.id} onKubeJsAction={onKubeJsAction}
+      {showCopy && !compact && <CopyKubeJs id={recipe.id} onKubeJsAction={onKubeJsAction}
         onEdit={onEditRecipe && (() => onEditRecipe(recipe))} />}
     </div>
     {container ? <>
@@ -259,7 +269,7 @@ export function RecipeCard({ recipe, catalog, onSelect, onOpen, heading, compact
           style={mechanical ? { gridTemplateColumns: `repeat(${columns}, var(--slot))` } : undefined}>
           {slots(inputs.length ? inputs : [null])}
         </div>
-        <span className="workstation-arrow" aria-hidden="true">→</span>
+        <WorkstationArrow />
         {result}
       </div>
     </div>}

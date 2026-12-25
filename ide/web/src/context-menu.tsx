@@ -1,7 +1,8 @@
-import { createContext, useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
+import { createContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { RecipeEntry, Snapshot } from "@lodestone/protocol";
 import { matchObliteratorItem, type ObliteratorState } from "./obliterator";
+import { PromptDialog } from "./prompt-dialog";
 import { Slot, type VisualCatalog } from "./visuals";
 
 export const EditAnywhereContext = createContext<{
@@ -21,7 +22,7 @@ interface MenuProps {
   writable: boolean;
   inspectItem: (id: string) => void;
   newRecipe: (id: string) => void;
-  addTooltip: (id: string) => Promise<void>;
+  addTooltip: (id: string, tooltip: string) => Promise<void>;
   viewProgression: (id: string) => void;
   editRecipe: (recipe: RecipeEntry) => void;
   removeRecipe: (id: string) => Promise<void>;
@@ -30,17 +31,28 @@ interface MenuProps {
 }
 
 export function EditAnywhereMenu(props: MenuProps) {
+  const [tooltipItem, setTooltipItem] = useState<string>();
+  if (tooltipItem) return <PromptDialog label="Tooltip text" initial="Custom tooltip" action="Add tooltip"
+    close={props.close} submit={value => void props.addTooltip(tooltipItem, value).catch(error => props.report(error.message))} />;
+  return <ActionMenu {...props} promptTooltip={setTooltipItem} />;
+}
+
+function ActionMenu(props: MenuProps & { promptTooltip: (id: string) => void }) {
   const { target, close, catalog, snapshot, obliterator, writable, report } = props;
   const menu = useRef<HTMLDivElement>(null);
   const closeRef = useRef(close);
   closeRef.current = close;
 
   useLayoutEffect(() => {
+    const previous = document.activeElement;
     const element = menu.current!;
     const margin = 8;
     element.style.left = `${Math.max(margin, Math.min(target.x, window.innerWidth - element.offsetWidth - margin))}px`;
     element.style.top = `${Math.max(margin, Math.min(target.y, window.innerHeight - element.offsetHeight - margin))}px`;
     element.querySelector("button")?.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLElement && element.contains(document.activeElement)) previous.focus({ preventScroll: true });
+    };
   }, [target]);
 
   useEffect(() => {
@@ -49,10 +61,12 @@ export function EditAnywhereMenu(props: MenuProps) {
     }
     function keydown(event: KeyboardEvent) {
       if (event.key === "Escape") closeRef.current();
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
       const buttons = Array.from(menu.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
       if (!buttons.length) return;
       event.preventDefault();
+      if (event.key === "Home") return buttons[0]?.focus();
+      if (event.key === "End") return buttons.at(-1)?.focus();
       const direction = event.key === "ArrowDown" ? 1 : -1;
       const current = buttons.findIndex((button) => button === document.activeElement);
       buttons[(current + direction + buttons.length) % buttons.length]?.focus();
@@ -125,7 +139,8 @@ export function EditAnywhereMenu(props: MenuProps) {
       {rule("only_disable_recipes", "Disable Recipes Only", matches.recipes, true)}
       {rule("only_disable_interactions", "Disable Interactions", matches.interactions, true)}
       {rule("only_disable_attacks", "Disable Attacks", matches.attacks, true)}
-      {action("Add Tooltip in KubeJS", () => props.addTooltip(itemId), !writable)}
+      <button type="button" role="menuitem" disabled={!writable}
+        onClick={() => props.promptTooltip(itemId)}>Add Tooltip in KubeJS</button>
       {action("View in Progression Tree", () => props.viewProgression(itemId))}
       {action("Copy Registry ID", () => navigator.clipboard.writeText(itemId))}
     </>;

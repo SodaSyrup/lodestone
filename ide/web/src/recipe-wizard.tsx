@@ -3,7 +3,7 @@ import { useContext, useId, useMemo, useRef, useState } from "react";
 import type { KubeJsRecipeWriteRequest, KubeJsRecipeWriteResult, KubeJsSummary, RecipeEntry, RecipeIngredient, Snapshot } from "@lodestone/protocol";
 import { postJson } from "./api";
 import type { KubeJsFile } from "./kubejs-panel";
-import { AssetRevision, Slot, type VisualCatalog } from "./visuals";
+import { AssetRevision, Slot, WorkstationArrow, type VisualCatalog } from "./visuals";
 
 const modes = {
   shaped: "Shaped", shapeless: "Shapeless", cooking: "Cooking",
@@ -163,6 +163,12 @@ export function RecipeWizard({ separateInstance, catalog, snapshot, kubeJs, init
     statement,
   ] : [];
   const preview = statements.join("\n");
+  const hint = mode === "replace" ? "Select both items and check the recipe filter."
+    : !countValid ? "Enter a whole output count from 1 to 64."
+    : mode === "cooking" && !timeValid ? "Enter a whole cooking time from 1 to 2147483647 ticks."
+    : mode === "cooking" && !xpValid ? "Enter zero or more XP."
+    : mode === "smithing" ? "Select a template, base, addition and output."
+    : "Select at least one input and an output.";
 
   const matches = useMemo(() => {
     if (!picker) return [];
@@ -289,7 +295,7 @@ export function RecipeWizard({ separateInstance, catalog, snapshot, kubeJs, init
       <span>{mode === "replace" ? "Find" : "Input"}
         {mode === "replace" ? cell("Find", find, setFind) : inputCell(0, "Input")}
       </span>
-      <span className="workstation-arrow" aria-hidden="true">→</span>
+      <WorkstationArrow />
       <span>{mode === "replace" ? "Replace With" : "Output"}
         {mode === "replace" ? cell("Replace With", replacement, setReplacement, { tags: direction === "Input" }) : outputSlot}
       </span>
@@ -339,7 +345,7 @@ export function RecipeWizard({ separateInstance, catalog, snapshot, kubeJs, init
     <div className="recipe-wizard-preview">
       <div className="recipe-wizard-controls">
         <strong>KubeJS preview</strong>
-        <button disabled={!preview} onClick={async () => {
+        <button disabled={!preview} aria-describedby={!preview ? `${id}-hint` : undefined} onClick={async () => {
           try {
             await navigator.clipboard.writeText(preview);
             setCopyStatus("Code copied.");
@@ -349,7 +355,7 @@ export function RecipeWizard({ separateInstance, catalog, snapshot, kubeJs, init
         }}>Copy Code</button>
         <span role="status">{copyStatus}</span>
       </div>
-      <pre><code>{preview || "Fill the required slots and check the values."}</code></pre>
+      <pre id={`${id}-hint`}><code>{preview || hint}</code></pre>
     </div>
     <div className="recipe-wizard-controls recipe-wizard-save">
       <label>Target script
@@ -360,7 +366,8 @@ export function RecipeWizard({ separateInstance, catalog, snapshot, kubeJs, init
         <option key={`${root}:${relativePath}`} value={`${root}: ${relativePath}`} label={overrideSide ?? root} />)}</datalist>
       {target && targetPath && <TargetPathBadge source={fileSource(targetPath, target.root === "instance")}
         path={targetPath} mirrored={separateInstance && target.root === "pack" && !serverOnly(targetPath)} />}
-      <button className="primary-button" disabled={busy || !preview} onClick={() => void save()}>Add to KubeJS Script</button>
+      <button className="primary-button" disabled={busy || !preview} aria-describedby={!preview ? `${id}-hint` : undefined}
+        onClick={() => void save()}>{busy ? "Saving..." : "Add to KubeJS script"}</button>
     </div>
     {error && <p role="alert">{error}</p>}
     {saved && <div className="recipe-wizard-controls" role="status">
