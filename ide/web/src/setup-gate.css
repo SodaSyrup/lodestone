@@ -3,45 +3,86 @@
   position: fixed;
   inset: 0;
   overflow: auto;
-  display: grid;
-  place-items: center;
-  padding: clamp(16px, 5vw, 48px);
-  background: #191b1d;
-  color: #eeefec;
+  background: linear-gradient(#0000008c, #0000008c),
+    #4a4a4c url("/api/texture?path=minecraft:block/deepslate_tiles") repeat 0 0 / 64px 64px;
+  image-rendering: pixelated;
+  color: #fff;
 }
+.asset-setup > p { margin: 24px auto; width: fit-content; }
+.asset-setup fieldset { border: 0; padding: 0; margin: 0; min-width: 0; height: 100%; }
 .asset-setup-panel {
-  width: min(100%, 720px);
-  padding: clamp(16px, 4vw, 34px);
-  background: #292b2e;
-  border: 2px solid #52555a;
-  box-shadow: inset -3px -3px #202124, 6px 6px #101113;
+  display: grid;
+  grid-template-rows: auto minmax(128px, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
 }
-.asset-setup h1 { margin: 0; font-size: clamp(24px, 4vw, 34px); text-shadow: 3px 3px #141517; }
-.asset-setup h2 { margin: 20px 0 8px; font-size: 15px; }
-.asset-setup fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-.asset-setup-jars { display: grid; gap: 8px; max-height: 36vh; overflow: auto; }
-.asset-setup button {
+.asset-setup :is(header, footer), .asset-instances > * {
+  width: min(calc(100% - 32px), 720px);
+  margin-inline: auto;
+}
+.asset-setup header { padding: 24px 0 16px; }
+.asset-setup h1 { margin-bottom: 16px; text-align: center; font: 24px/1.3 var(--pixel); text-shadow: 2px 2px 0 #000; }
+.asset-setup header input { width: 100%; }
+.asset-instances {
+  overflow: auto;
+  padding: 6px 0;
+  background: #00000080;
+  border-block: 2px solid #000;
+}
+.asset-instances p { padding: 12px; text-align: center; }
+.asset-instances button {
+  display: block;
   padding: 8px 12px;
-  color: inherit;
-  background: #3a3d40;
-  border: 2px solid;
-  border-color: #676b70 #202124 #202124 #676b70;
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
-.asset-setup button:hover:enabled { background: #485047; border-top-color: #97ab88; }
-.asset-setup-jars button { text-align: left; }
-.asset-source { margin-inline: 8px; padding: 2px 6px; background: #222624; color: #cedfc3; font-size: 12px; }
-.asset-setup-jars code { display: block; margin-top: 6px; overflow-wrap: anywhere; color: #c3c6c1; }
-.asset-setup form { margin-top: 22px; }
+.asset-instances button:hover:enabled { background: #ffffff12; }
+.asset-instances button[aria-pressed="true"], .asset-instances button[aria-pressed="true"]:hover {
+  background: #000;
+  border-color: #fff;
+}
+.asset-instances strong { font: 16px/1.5 var(--pixel); text-shadow: 2px 2px 0 #000; }
+.asset-instances small { color: var(--muted); font-size: 12px; }
+.asset-setup footer { padding: 14px 0 20px; }
+.asset-setup-jars { display: grid; gap: 4px; max-height: 150px; overflow: auto; }
+.asset-setup-jars button { text-align: left; overflow-wrap: anywhere; }
 .asset-setup label { display: block; margin-bottom: 6px; }
-.asset-setup-input { display: flex; flex-wrap: wrap; gap: 8px; }
-.asset-setup-input .path-input { flex: 1 1 300px; }
-.asset-setup-input input {
+.asset-setup-input, .asset-setup-actions { display: flex; gap: 8px; }
+.asset-setup-input { margin-bottom: 12px; }
+.asset-setup-actions { justify-content: center; }
+.asset-setup-actions button { flex: 1; }
+.asset-setup footer :is(.asset-setup-input, .asset-setup-actions) button {
+  height: 40px;
+  padding-inline: 14px;
+  font: 16px/1.2 var(--pixel);
+  text-align: center;
+  text-shadow: 2px 2px 0 #000;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asset-setup-input .primary-button { max-width: 48%; }
+.asset-setup-input input { flex: 1 1 0; }
+.asset-setup input {
   min-width: 0;
   padding: 8px;
-  background: #17191b;
+  background: var(--canvas);
   color: inherit;
   border: 1px solid #777;
 }
-.asset-setup-input, .asset-setup details { margin: 12px 0; }
 .asset-setup summary { cursor: pointer; margin-bottom: 12px; }
-.asset-setup button[aria-pressed="true"] { border-color: #97ab88; }
+.asset-setup footer p, .asset-setup details { margin-bottom: 12px; }
+.asset-setup [role="alert"] {
+  padding: 8px 12px;
+  background: #3c1515;
+  border: 1px solid #bc4949;
+  color: #ffaba5;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 680px) {
+  .asset-setup h1 { font-size: 16px; }
+  .asset-setup footer :is(.asset-setup-input, .asset-setup-actions) button { padding-inline: 8px; }
+}
