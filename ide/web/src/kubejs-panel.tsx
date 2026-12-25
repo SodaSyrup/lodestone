@@ -2,7 +2,6 @@ import { useState } from "react";
 import type { KubeJsLogError, KubeJsScriptBucket, KubeJsScriptEntry, KubeJsSummary, ReloadScope } from "@lodestone/protocol";
 import { postJson } from "./api";
 import { Scope } from "./editor";
-import { Icon } from "./workbench";
 
 const packSides = ["common", "client", "server"] as const;
 type PackSide = typeof packSides[number];
@@ -11,6 +10,7 @@ const scopes: Record<KubeJsScriptBucket, ReloadScope> = {
   startup_scripts: "GAME_RESTART",
   client_scripts: "CLIENT_ASSETS",
 };
+const bucketLabels = { server_scripts: "Server scripts", startup_scripts: "Startup scripts", client_scripts: "Client scripts" };
 const buckets = Object.keys(scopes) as KubeJsScriptBucket[];
 const starters = {
   server_scripts: { recipes: "Recipes", tags: "Item tags", tooltips: "Tooltips", blank: "Blank" },
@@ -116,26 +116,38 @@ export function KubeJsSidebar({ summary, error, active, canCreate, open, onCreat
     </form>}
     {error && <p className="pane-message" role="alert">{error}</p>}
     {summary && !summary.detected && <p className="pane-message">No KubeJS folder found.</p>}
-    {summary?.detectedRoots?.map(root => <div className="script-root" key={root.rootKind + root.folder}>
-      <small className={`override-side ${root.side}`}>{root.side}</small><code className="script-path">{root.folder}</code>
-    </div>)}
     {buckets.map((bucket) => {
       const scripts = summary?.scripts.filter((script) => script.bucket === bucket &&
         (sideFilter === "all" || script.overrideSide === sideFilter)) ?? [];
       const visible = scripts.filter((script) => script.relativePath.toLowerCase().includes(query));
       return <details className="sidebar-group kubejs-group" key={bucket} open>
-        <summary>{bucket} <span className="tree-count">{scripts.length}</span> <Scope scope={scopes[bucket]} /></summary>
-        {visible.map((script) => <button className="tree-entry" key={script.root + script.relativePath} title={script.relativePath}
-          aria-current={active?.relativePath === script.relativePath && active.root === script.root ? "true" : undefined}
-          onClick={() => open(script)}><Icon name="kubejs" />
-          <span className="kubejs-script-name">{script.relativePath.slice(script.relativePath.indexOf(`/${bucket}/`) + bucket.length + 2)}</span>
-          <small className={`override-side ${script.overrideSide}`}>{script.overrideSide ?? script.root}</small>
-          {errorCounts.has(script.relativePath) && <span className="kubejs-error-count"
-            title="Script errors">{errorCounts.get(script.relativePath)}</span>}
-        </button>)}
+        <summary title={bucket}>{bucketLabels[bucket]} <Scope scope={scopes[bucket]} />
+          <span className="tree-count">{scripts.length}</span>
+        </summary>
+        {visible.map((script) => {
+          const path = script.relativePath.slice(script.relativePath.indexOf(`/${bucket}/`) + bucket.length + 2);
+          const folder = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+          const side = script.overrideSide ?? script.root;
+          return <button className="tree-entry" key={script.root + script.relativePath} title={script.relativePath}
+            aria-current={active?.relativePath === script.relativePath && active.root === script.root ? "true" : undefined}
+            onClick={() => open(script)}>
+            <span className="kubejs-script-name">{script.name}</span>
+            {folder && <span className="script-folder">{folder}</span>}
+            {side !== "common" && side !== "pack" && <small className={`override-side ${side}`}>{side}</small>}
+            {errorCounts.has(script.relativePath) && <span className="kubejs-error-count"
+              title="Script errors">{errorCounts.get(script.relativePath)}</span>}
+          </button>;
+        })}
         {!visible.length && <p className="pane-message">{query ? "No matching scripts." : "No scripts."}</p>}
       </details>;
     })}
+    {!!summary?.detectedRoots?.length && <details className="sidebar-group">
+      <summary>Folders</summary>
+      {summary.detectedRoots.map(root => <div className="script-root" key={root.rootKind + root.folder}>
+        {root.side !== "common" && <small className={`override-side ${root.side}`}>{root.side}</small>}
+        <code className="script-path">{root.folder}</code>
+      </div>)}
+    </details>}
     <details className="sidebar-group" open>
       <summary>Script Errors <span className="tree-count">{summary?.errors.length ?? 0}</span></summary>
       {summary?.errors.length ? <KubeJsErrors errors={summary.errors} scripts={summary.scripts} open={open} />

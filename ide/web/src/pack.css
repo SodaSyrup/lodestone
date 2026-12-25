@@ -3,6 +3,7 @@
 .pack-document { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 14px; }
 .pack-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; margin-bottom: 12px; }
 .pack-heading input { width: min(250px, 100%); margin-left: auto; }
+.pack-actions.compare-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
 .pack-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .pack-error { color: var(--removed); }
 .pack-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
@@ -130,6 +131,9 @@
 }
 .progression-result > span:last-child, .milestone-missing { min-width: 0; overflow-wrap: anywhere; }
 .progression-result[aria-current="true"] { border-color: var(--diamond); background: var(--diamond-well); }
+.progression-quick .progression-result { background: var(--button); border: 1px solid var(--outline); box-shadow: var(--bevel); }
+.progression-issues { display: grid; grid-template-columns: minmax(0, 1fr); }
+.progression-issues .progression-result { border-bottom: 1px solid var(--line); }
 .progression-quick .progression-icon { width: 18px; height: 18px; }
 .milestone-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
 .milestone-row strong, .milestone-row small { display: block; }
@@ -173,6 +177,8 @@
   font-variant-numeric: tabular-nums;
 }
 .mod-sidebar-controls input { min-height: 32px; }
+.mod-filters { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); }
+.mod-filters select:last-child:nth-child(3) { grid-column: 1 / -1; }
 .mod-filters select { padding: 4px; font-size: 11px; }
 .mod-sidebar-list { padding: 5px 6px; }
 .mod-sidebar-row {
@@ -340,7 +346,9 @@
   grid-template-columns: repeat(7, minmax(116px, 1fr));
   min-width: 848px;
   max-height: 32vh;
-  overflow-y: auto;
+  overflow-y: scroll;
+  scrollbar-gutter: stable;
+  border-bottom: 1px solid var(--line);
   gap: 6px;
   margin-bottom: 14px;
 }

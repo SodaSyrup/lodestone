@@ -32,13 +32,13 @@ export function Overlay({ revision, live }: {
   }
 
   return <section className="change-group overlay">
-    <div className="change-heading"><strong>Pending-Restart Static Overlays</strong>
-      <button disabled={!live || checking} onClick={() => void reconcile()}>Reconcile with Live Snapshot</button>
+    <div className="change-heading"><strong>Changes that need a restart</strong>
+      <button disabled={!live || checking} onClick={() => void reconcile()}>Check against live snapshot</button>
     </div>
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">Loading overlay…</p>}
     {data && <>
-      {!data.virtualItems.length && !data.configDiffs.length && !data.modJarChanges.length && <p>No disk overlay changes.</p>}
+      {!data.virtualItems.length && !data.configDiffs.length && !data.modJarChanges.length && <p role="status">No overlay changes on disk.</p>}
       <ul className="version-changes">
         {data.virtualItems.map(({ kind, id, name, sourcePath }) => <li key={`${kind}:${id}`}>
           <Scope scope="GAME_RESTART" /> <strong>{name}</strong> <code>{id}</code> <span>{kind}</span>

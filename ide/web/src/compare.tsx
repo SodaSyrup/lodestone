@@ -63,16 +63,16 @@ export function CompareSidebar({ snapshots, activeId, revision, open }: {
         {!snapshots.some(({ id }) => id === targetId) && <option value={targetId}>{targetId || "No snapshots"}</option>}
         {snapshots.map((snapshot) => <option key={snapshot.id} value={snapshot.id}>{snapshotLabel(snapshot)}</option>)}
       </select></label>
-      <div className="pack-actions">
-        <button disabled={!diff} onClick={() => open({ baseId, targetId, view: "diff" })}>Open Full Compare</button>
-        <button disabled={!diff} onClick={() => open({ baseId, targetId, view: "changelog" })}>Markdown Changelog</button>
+      <div className="pack-actions compare-actions">
+        <button disabled={!diff} onClick={() => open({ baseId, targetId, view: "diff" })}>Full compare</button>
+        <button disabled={!diff} onClick={() => open({ baseId, targetId, view: "changelog" })} title="Markdown changelog">Changelog</button>
       </div>
     </div>
     <div className="sidebar-scroll">
       {current?.error && <p className="pane-message" role="alert">{current.error}</p>}
       {!current && <p className="pane-message" role="status">{baseId && targetId ? "Loading comparison…" : "No snapshots available."}</p>}
       {groups?.map(([label, rows]) => <details className="sidebar-group" key={label}>
-        <summary>{label} <span className="tree-count">{rows.length}</span></summary>
+        <summary>{label} <span className="tree-count">{rows.length.toLocaleString("en-US")}</span></summary>
         {rows.map(({ label, change }, index) => <div className="sidebar-row" key={index} title={label}>
           <span>{label}</span><small className={change.toLowerCase()}>{change}</small>
         </div>)}
@@ -161,11 +161,11 @@ export function Compare({ baseId, targetId, view: initialView, revision, onSelec
       <section>
         <h3>Items</h3>
         <div className="diff-columns">
-          <div className="diff-group removed"><h4>Removed <small>{diff.items.removed.length}</small></h4>
+          <div className="diff-group removed"><h4>Removed <small>{diff.items.removed.length.toLocaleString("en-US")}</small></h4>
             <div className="slot-list">{diff.items.removed.map((item) =>
               <Slot key={item.id} item={item} catalog={current.base} onSelect={oldEntry} />)}</div>
           </div>
-          <div className="diff-group added"><h4>Added <small>{diff.items.added.length}</small></h4>
+          <div className="diff-group added"><h4>Added <small>{diff.items.added.length.toLocaleString("en-US")}</small></h4>
             <div className="slot-list">{diff.items.added.map((item) =>
               <Slot key={item.id} item={item} catalog={current.target} onSelect={newEntry} />)}</div>
           </div>
@@ -193,10 +193,10 @@ export function Compare({ baseId, targetId, view: initialView, revision, onSelec
       <section>
         <h3>Tags</h3>
         <div className="diff-columns">
-          <div className="diff-group removed"><h4>Removed <small>{diff.tags.removed.length}</small></h4>
+          <div className="diff-group removed"><h4>Removed <small>{diff.tags.removed.length.toLocaleString("en-US")}</small></h4>
             {diff.tags.removed.map(({ id, registry }) => <button key={`${id}|${registry}`} onClick={() => oldEntry("tags", id, registry)}>#{id}<small>{registry}</small></button>)}
           </div>
-          <div className="diff-group added"><h4>Added <small>{diff.tags.added.length}</small></h4>
+          <div className="diff-group added"><h4>Added <small>{diff.tags.added.length.toLocaleString("en-US")}</small></h4>
             {diff.tags.added.map(({ id, registry }) => <button key={`${id}|${registry}`} onClick={() => newEntry("tags", id, registry)}>#{id}<small>{registry}</small></button>)}
           </div>
         </div>

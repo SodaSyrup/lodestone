@@ -173,6 +173,7 @@ export function ObliteratorSidebar({ state, catalog, select, open, canCreate, ca
     {error && <p className="obliterator-warning" role="alert">{error}</p>}
     {!summary && !error && <p role="status">Loading Item Obliterator…</p>}
     {summary && <section>
+      <strong>Configuration</strong>
       {summary.relativePath ? <>
         <TargetPathBadge source={fileSource(summary.relativePath, summary.rootKind === "instance")}
           path={summary.relativePath} mirrored={canSync && summary.rootKind === "pack"} />
@@ -205,7 +206,7 @@ export function ObliteratorSidebar({ state, catalog, select, open, canCreate, ca
         </datalist>
         {preview && <p role="status">{preview.error ?? `Matches ${preview.count} ${list === "blacklisted_nbt" ? "item IDs" : "items"} in snapshot`}
           {!!preview.names?.length && <small>{preview.names.join(", ")}</small>}</p>}
-        <button disabled={disabled || !entry.trim() || !!preview?.error}>Add</button>
+        <button className="primary-button" disabled={disabled || !entry.trim() || !!preview?.error}>Add</button>
       </form>
       {ruleLists.map(([key, label]) => <details key={key} open={config[key].length > 0}>
         <summary>{label} <span>({config[key].length})</span></summary>

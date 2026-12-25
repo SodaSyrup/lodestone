@@ -364,7 +364,7 @@ body.dragging-splitter-h * { cursor: row-resize !important; }
 .change-heading button { margin-left: auto; }
 .change-group ul { list-style: none; margin: 0; padding: 0 0 0 15px; }
 .change-group li { padding: 2px 0; color: var(--muted); }
-.scope, .override-side, .change-badge, .target-source, .target-mirror, .activity-count, .git-ref,
+.scope, .override-side, .change-badge, .target-source, .target-mirror, .git-ref,
 .obliterator-chip, .handbook-trigger-badge, .progression-storage {
   font: 11px/1.35 system-ui, sans-serif;
   padding: 1px 5px;
@@ -725,7 +725,9 @@ dialog form, dialog label { display: grid; gap: 8px; }
 .git-group-label { padding: 4px; background: var(--panel); font-weight: 600; }
 .git-group-label .git-muted { font-weight: normal; }
 .git-change-group + .git-change-group { margin-top: 5px; }
-.git-file-row { padding-inline: 4px; }
+.git-file-row { position: relative; padding-inline: 4px; }
+.git-panel > .git-toolbar { flex-wrap: nowrap; gap: 3px; padding-inline: 5px; overflow-x: auto; }
+.git-panel > .git-toolbar button { flex: 1 0 auto; padding: 3px 4px; font-size: 11px; }
 .git-folder { padding-left: 10px; }
 .git-folder summary { cursor: pointer; color: var(--muted); padding-block: 2px; overflow-wrap: anywhere; }
 .git-file-select {
@@ -750,8 +752,12 @@ dialog form, dialog label { display: grid; gap: 8px; }
   white-space: nowrap;
 }
 .git-file-name { min-width: 0; }
-.git-file-directory { min-width: 0; flex: 1; font-size: 11px; }
-.git-file-actions { flex: none; }
+.git-file-directory { min-width: 0; flex: 1; font-size: 11px; direction: rtl; text-align: left; }
+.git-file-actions { position: absolute; right: 4px; background: var(--canvas); opacity: 0; pointer-events: none; }
+.git-file-row:is(:hover, :focus-within) .git-file-actions { opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+  .git-file-actions { position: static; opacity: 1; pointer-events: auto; }
+}
 .git-file-actions button { padding: 1px 4px; font-size: 11px; }
 .git-file-status { flex: none; min-width: 1ch; font: 11px var(--mono); color: #56a8f5; }
 .git-file-name[data-status="M"] { color: #56a8f5; }
@@ -762,7 +768,13 @@ dialog form, dialog label { display: grid; gap: 8px; }
 .git-commit { display: grid; gap: 6px; padding: 8px; border-top: 1px solid var(--line); }
 .git-commit textarea { width: 100%; max-height: 120px; resize: vertical; }
 .git-commit label { display: flex; align-items: center; gap: 4px; }
-.git-commit-buttons { flex-wrap: wrap; }
+.git-commit-buttons { flex-wrap: wrap; gap: 4px; font-size: 11px; container-type: inline-size; }
+.git-commit-buttons button { padding: 3px 4px; }
+.git-commit-buttons label { margin-left: auto; }
+.git-commit-buttons input { margin: 0; }
+@container (width < 310px) {
+  .git-commit-buttons label span { display: none; }
+}
 
 .status-bar:has(.git-branch-popup) { overflow: visible; }
 .git-branch-widget { position: relative; }
@@ -1017,8 +1029,13 @@ dialog form, dialog label { display: grid; gap: 8px; }
 }
 .pakku-project-actions .prism-actions { align-items: center; }
 
-.kubejs-count { background: var(--removed); }
-.kubejs-group summary .scope { float: right; }
+.kubejs-group summary { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.kubejs-group summary::before { content: "▸"; }
+.kubejs-group[open] summary::before { content: "▾"; }
+.kubejs-group summary .scope { margin-left: auto; }
+.kubejs-group summary .tree-count { margin: 0; }
+.kubejs-group .tree-entry { padding-left: 14px; }
+.script-folder { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 11px; }
 .kubejs-root { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kubejs-errors { margin: 0; padding: 0; list-style: none; }
 .kubejs-errors li { display: grid; gap: 3px; padding: 6px 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -1099,6 +1116,9 @@ dialog form, dialog label { display: grid; gap: 8px; }
 .obliterator-add label { display: grid; gap: 3px; }
 .obliterator-add :is(input, select) { width: 100%; }
 .obliterator-sidebar small { display: block; color: var(--muted); }
+.obliterator-sidebar .obliterator-item { flex: 1; padding: 2px; border: 0; background: transparent; box-shadow: none; }
+.obliterator-sidebar .obliterator-item:hover { background: var(--panel); }
+.obliterator-sidebar .obliterator-remove { margin-left: auto; }
 .obliterator-optimize, .obliterator-item {
   display: flex;
   align-items: center;
@@ -1108,9 +1128,9 @@ dialog form, dialog label { display: grid; gap: 8px; }
 .obliterator-item > span:last-child { overflow-wrap: anywhere; }
 .obliterator-remove { flex: 0 0 auto; }
 .obliterator-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.obliterator-item-actions { margin-left: auto; font-size: 12px; }
-.obliterator-item-actions > strong { display: block; margin-bottom: 4px; }
-.obliterator-item-actions button[aria-pressed="true"] { border-color: #ba6977; color: #eca0ad; }
+.obliterator-item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 9px; border-left: 1px solid var(--line); font-size: 12px; }
+.obliterator-item-actions > strong { color: var(--muted); font-size: 11px; }
+.obliterator-item-actions button[aria-pressed="true"] { border-color: #e48a8a; color: #fff; background: #793333; box-shadow: inset 0 -2px #e48a8a; }
 .obliterator-chip {
   display: inline-block;
   background: #42272f;
@@ -1142,9 +1162,9 @@ dialog form, dialog label { display: grid; gap: 8px; }
 }
 
 .config-folder { padding: .35rem .65rem; font-weight: 600; overflow-wrap: anywhere; }
-.config-file { padding-left: 1rem; justify-content: space-between; gap: .5rem; }
+.config-file { padding-left: 14px; justify-content: space-between; gap: .5rem; }
 .config-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.config-file small, .obliterated-badge {
+.obliterated-badge {
   flex-shrink: 0;
   padding: .1rem .35rem;
   border: 1px solid currentColor;

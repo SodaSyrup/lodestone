@@ -20,6 +20,15 @@ type Matches = (...values: string[]) => boolean;
 type WorldView = typeof views[number];
 export type WorldSelection = { view: WorldView; id?: string; kind?: keyof WorldgenSummary; label: string };
 
+function emptyCategory(view: WorldView, snapshot?: Snapshot) {
+  if (!snapshot || view === packView) return;
+  const hasData = view === "Entities" ? snapshot.entities?.length
+    : view === "Loot Tables" ? snapshot.lootTables?.length
+    : view === "Villager Trades" ? snapshot.villagerTrades?.length
+    : worldgenKinds.some((kind) => snapshot.worldgen?.[kind]?.length);
+  if (!hasData) return `No ${view.toLowerCase()} in this snapshot. Start the game with the bridge to capture them.`;
+}
+
 export function WorldSidebar({ snapshot, error, open, packs, packError }: PackContentProps & {
   snapshot?: Snapshot; error: string; open: (selection: WorldSelection) => void;
 }) {
@@ -53,6 +62,7 @@ export function WorldSidebar({ snapshot, error, open, packs, packError }: PackCo
     }
   }
 
+  const hasRows = !!(visiblePacks?.length ?? rows.length);
   const ready = view === packView ? packs : snapshot;
   const viewError = view === packView ? packError : error;
   return <>
@@ -63,12 +73,14 @@ export function WorldSidebar({ snapshot, error, open, packs, packError }: PackCo
       }}>{views.map((name) => <option key={name}>{name}</option>)}</select></label>
       <input type="search" value={filter} onChange={(event) => setFilter(event.target.value)}
         aria-label={`Filter ${view.toLowerCase()}`} placeholder={`Filter ${view.toLowerCase()}`} />
-      <button disabled={!ready} onClick={() => open({ view, label: view })}>Open Full View</button>
+      <button disabled={!hasRows} onClick={() => open({ view, label: view })}>Open full view</button>
     </div>
     <div className="sidebar-scroll">
       {viewError && <p className="pane-message" role="alert">{viewError}</p>}
       {!ready && !viewError && <p className="pane-message" role="status">{view === packView ? "Loading packs…" : "Loading snapshot…"}</p>}
-      {ready && !(visiblePacks?.length ?? rows.length) && <p className="pane-message">No matching entries.</p>}
+      {ready && !viewError && !hasRows && <p className="pane-message">
+        {emptyCategory(view, snapshot) ?? (query ? "No matching entries." : "No packs found.")}
+      </p>}
       {visiblePacks?.map((entry) => <button className="sidebar-row stacked pack-content-row" key={entry.id}
         onClick={() => open({ view, id: entry.id, label: entry.name })}>
         <span>{entry.name}</span>
@@ -86,6 +98,7 @@ export function WorldData({ snapshot, error, catalog, select, selection, packs, 
   snapshot?: Snapshot; error: string; selection: WorldSelection;
 }) {
   const { view, id, kind, label } = selection;
+  const empty = emptyCategory(view, snapshot);
   return <section className="world-data" aria-label="World & Data">
     <div className="breadcrumb-bar"><strong>{label}</strong></div>
     <div className="world-data-scroll">
@@ -93,7 +106,8 @@ export function WorldData({ snapshot, error, catalog, select, selection, packs, 
         <PackContent entries={packs.filter((entry) => !id || entry.id === id)} /> : <p role="status">Loading packs…</p>)}
       {view !== packView && error && <p role="alert">{error}</p>}
       {view !== packView && !snapshot && !error && <p role="status">Loading snapshot…</p>}
-      {view !== packView && snapshot && <>
+      {empty && <p>{empty}</p>}
+      {view !== packView && snapshot && !empty && <>
         {view === "Entities" && <Entities entries={(snapshot.entities ?? []).filter((entry) => !id || entry.id === id)} />}
         {view === "Loot Tables" && <LootTables entries={(snapshot.lootTables ?? []).filter((entry) => !id || entry.id === id)}
           catalog={catalog} select={select} />}
@@ -208,7 +222,7 @@ function Worldgen({ worldgen, id, kind }: { worldgen?: WorldgenSummary; id?: str
       <section className="worldgen-category" key={kind}>
         <h3>{worldgenLabels[kind]} ({ids.length})</h3>
         {ids.length ? <ul>{ids.map((id) => <li key={id}><code>{id}</code><Badge id={namespace(id)} /></li>)}</ul>
-          : <p>No matching entries.</p>}
+          : <p>No {worldgenLabels[kind].toLowerCase()} in this snapshot.</p>}
       </section>)}
   </>;
 }

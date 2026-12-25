@@ -381,7 +381,7 @@ export function ModsSidebar({ entries, error, icons, activeId, open, pakku }: {
               {isOrphanLibrary && <span className="mod-status-dot mod-orphan-dot" role="img" aria-label="Orphan library" title="Orphan library" />}
             </span>
           </span>
-          <span className="mod-side-pill" data-side={modSide}>{modSide}</span>
+          {modSide !== "BOTH" && <span className="mod-side-pill" data-side={modSide}>{modSide}</span>}
         </button>;
       })}
       {(entries || error) && otherProjects.map((project) => <article className="mod-project-row" key={project.id}>
@@ -390,7 +390,7 @@ export function ModsSidebar({ entries, error, icons, activeId, open, pakku }: {
           <strong>{project.name ?? project.id}</strong>
         </div>
         <div className="pack-chips">
-          <span>{pakkuProjectType(project)}</span><span>{pakkuProjectSide(project)}</span>
+          <span>{pakkuProjectType(project)}</span>{pakkuProjectSide(project) !== "BOTH" && <span>{pakkuProjectSide(project)}</span>}
           <span>{project.version ?? project.fileName ?? "Unknown version"}</span>
         </div>
         <PakkuProjectActions pakku={pakku} project={project} />
@@ -506,6 +506,7 @@ export function ProgressionSidebar({ state, catalog, open }: { state: Progressio
     .sort((a, b) => Number(b.id === query || b.name.toLowerCase() === query) -
       Number(a.id === query || a.name.toLowerCase() === query) || a.name.localeCompare(b.name)) : [], [catalog, query]);
   const [limit, setLimit] = useState(30);
+  const [showAllIssues, setShowAllIssues] = useState(false);
   const active = state.focus ? catalog.items.get(state.focus) : undefined;
   const milestones = overview?.milestones ?? [];
   const pinned = milestones.find(({ itemId }) => itemId === active?.id);
@@ -568,7 +569,10 @@ export function ProgressionSidebar({ state, catalog, open }: { state: Progressio
         {!!overview.issues.length && <section>
           <h3>Issues <span>{overview.issues.length}</span></h3>
           <p>No obtainable recipe path for these items.</p>
-          {overview.issues.map(itemButton)}
+          <div className="progression-issues">{overview.issues.slice(0, showAllIssues ? undefined : 50).map(itemButton)}</div>
+          {overview.issues.length > 50 && <button onClick={() => setShowAllIssues(!showAllIssues)}>
+            {showAllIssues ? "Show fewer" : "Show all"}
+          </button>}
         </section>}
       </>}
     </div>
@@ -834,6 +838,7 @@ function GearView({ state, catalog, jump, obliterator, hideObliterated, toggleOb
   const rank = gearSorts[sort];
   const rows = visible.filter((tier) => !stage || tier.stage === stage)
     .sort((a, b) => (rank(b) ?? -Infinity) - (rank(a) ?? -Infinity) || b.powerScore - a.powerScore);
+  const hasLiveStats = rows.some((tier) => tier.hasLiveStats);
   const max = (key: string) => Math.max(1, ...tiers.map((tier) => gearSorts[key](tier) ?? 0));
   const sword = max("Sword DMG"), mining = max("Mining Speed"), armor = max("Total Armor"), life = max("Durability");
   const warning = obliterator.error ?? obliterator.summary?.parseError ?? state.overview.error;
@@ -844,10 +849,10 @@ function GearView({ state, catalog, jump, obliterator, hideObliterated, toggleOb
       <label>Sort by <select value={sort} onChange={(event) => setSort(event.target.value)}>
         {Object.keys(gearSorts).map((key) => <option key={key}>{key}</option>)}
       </select></label>
-      {hasFlags && <button className="obliterator-filter" aria-pressed={outliers}
+      {hasFlags && <button aria-pressed={outliers}
         onClick={() => setOutliers(!outliers)}>Outliers Only</button>}
-      <button className="obliterator-filter" aria-pressed={hideObliterated} onClick={toggleObliterated}>Hide Obliterated</button>
-      <small>{tiers.some((tier) => tier.hasLiveStats) ? "Auto-ranked from live Minecraft stats" : "Connect Live Bridge for real in-game stats"}</small>
+      <button aria-pressed={hideObliterated} onClick={toggleObliterated}>Hide Obliterated</button>
+      <small>{hasLiveStats ? "Auto-ranked from live Minecraft stats" : "Connect Live Bridge for real in-game stats"}</small>
     </div>
     {warning && <p className="pack-error" role="alert">{warning}</p>}
     <div className="gear-scroll">
@@ -868,7 +873,7 @@ function GearView({ state, catalog, jump, obliterator, hideObliterated, toggleOb
         </section>;
       })}</div>
       <table className="gear-table">
-        <thead><tr>{["Tier", "Gear Pieces", "Power", "Sword DMG", "Mining", "Armor", "Durability", "Tier Action"]
+        <thead><tr>{["Tier", "Gear Pieces", "Power", ...(hasLiveStats ? ["Sword DMG", "Mining", "Armor", "Durability"] : []), "Tier Action"]
           .map((label) => <th key={label}>{label}</th>)}</tr></thead>
         <tbody>{rows.map((tier) => {
           const ids = gearIds(tier);
@@ -889,10 +894,12 @@ function GearView({ state, catalog, jump, obliterator, hideObliterated, toggleOb
             <td><div className="gear-slots">{ids.map((id) => <Slot key={id} catalog={catalog} ingredient={{ item: id }}
               status={rules(id).length ? "Obliterated" : undefined} onSelect={() => jump(id)} />)}</div></td>
             <StatBar value={tier.powerScore} max={100} />
-            <StatBar value={stats.swordDamage} max={sword} decimal />
-            <StatBar value={stats.pickaxeSpeed} max={mining} decimal />
-            <StatBar value={stats.totalArmor} max={armor} toughness={stats.totalToughness} />
-            <StatBar value={durability(tier)} max={life} />
+            {hasLiveStats && <>
+              <StatBar value={stats.swordDamage} max={sword} decimal />
+              <StatBar value={stats.pickaxeSpeed} max={mining} decimal />
+              <StatBar value={stats.totalArmor} max={armor} toughness={stats.totalToughness} />
+              <StatBar value={durability(tier)} max={life} />
+            </>}
             <td><button disabled={!canEdit || !config || !!obliterator.summary?.parseError || obliterator.busy || pattern}
               title={pattern ? "Edit the matching pattern in Item Obliterator." : undefined}
               onClick={() => {

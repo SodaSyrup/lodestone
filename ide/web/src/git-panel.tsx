@@ -166,11 +166,11 @@ export function GitPanel({ git, openWorkspace, openFile, openDiff, selected, sho
         onClick={() => openDiff({ path })}>
         <span className="git-file-status" data-status={code}>{code}</span>
         <span className="git-file-name" data-status={code}>{name}</span>
-        {!grouped && <span className="git-file-directory git-muted">{parts.join("/")}</span>}
+        {!grouped && <span className="git-file-directory git-muted"><bdi>{parts.join("/")}</bdi></span>}
       </button>
       <div className="git-file-actions">
         <button disabled={code === "D"} title="Open File" aria-label={`Open ${path}`} onClick={() => void openFile(path)}>Open</button>
-        {(file.staged || file.unstaged) && <button disabled={busy} title="Rollback"
+        {(file.staged || file.unstaged) && <button disabled={busy} title="Roll back"
           aria-label={`Roll back ${path}`} onClick={() => rollback(git, [path])}>↶</button>}
       </div>
     </div>;
@@ -191,7 +191,9 @@ export function GitPanel({ git, openWorkspace, openFile, openDiff, selected, sho
     }
   }
 
-  const cannotCommit = busy || !message.trim() || (!paths.length && (!amend || !!status?.files.some((file) => file.staged)));
+  const commitReason = !message.trim() ? "Write a commit message"
+    : !paths.length && (!amend || status?.files.some((file) => file.staged)) ? "Select at least one file"
+    : busy ? "Git is busy" : undefined;
   return <section className="git-panel" aria-label="Source Control">
     {error && <p className="git-error" role="alert">{error}</p>}
     {!status ? <div className="empty-editor">
@@ -204,24 +206,24 @@ export function GitPanel({ git, openWorkspace, openFile, openDiff, selected, sho
       <button className="primary-button" disabled={busy} onClick={() => void run("init")}>Initialize Git Repository</button>
     </div> : <>
       <div className="git-toolbar">
-        <button disabled={busy} onClick={() => void refresh()}>Refresh</button>
-        <button disabled={busy || !rollbackPaths.length} onClick={() => rollback(git, rollbackPaths)}>Rollback</button>
-        <button aria-pressed={grouped} onClick={() => setGrouped(!grouped)}>Group by Directory</button>
-        <button disabled={!openRelease || busy || !status.branch || !status.commits.length} onClick={openRelease}>Release Version...</button>
+        <button disabled={busy} onClick={() => void refresh()} title="Refresh" aria-label="Refresh">Refresh</button>
+        <button disabled={busy || !rollbackPaths.length} onClick={() => rollback(git, rollbackPaths)} title="Roll back" aria-label="Roll back">Roll back</button>
+        <button aria-pressed={grouped} onClick={() => setGrouped(!grouped)} title="Group by folder" aria-label="Group by folder">Group</button>
+        <button disabled={!openRelease || busy || !status.branch || !status.commits.length} onClick={openRelease} title="Release…" aria-label="Release…">Release…</button>
       </div>
       <div className="git-changelist">
         {fileGroup("Changes", changes)}
-        {fileGroup("Unversioned Files", unversioned)}
+        {fileGroup("New files", unversioned)}
       </div>
       <form className="git-commit" onSubmit={(event) => { event.preventDefault(); void commit(false); }}>
         <textarea rows={4} aria-label="Commit message" placeholder="Commit message" value={message}
           disabled={busy} onChange={(event) => setMessage(event.target.value)} />
-        <label><input type="checkbox" checked={amend} disabled={busy || !status.commits.length}
-          onChange={(event) => setAmend(event.target.checked)} /> Amend</label>
         <div className="git-commit-buttons">
-          <button className="primary-button" disabled={cannotCommit}>Commit</button>
-          <button type="button" className="primary-button" disabled={cannotCommit}
-            onClick={() => void commit(true)}>Commit and Push...</button>
+          <button className="primary-button" title={commitReason} disabled={!!commitReason}>Commit</button>
+          <button type="button" title={commitReason} disabled={!!commitReason}
+            onClick={() => void commit(true)}>Commit and push…</button>
+          <label title="Amend last commit"><input aria-label="Amend last commit" type="checkbox" checked={amend} disabled={busy || !status.commits.length}
+            onChange={(event) => setAmend(event.target.checked)} /> Amend<span> last commit</span></label>
         </div>
       </form>
     </>}
