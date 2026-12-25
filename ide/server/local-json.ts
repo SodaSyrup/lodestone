@@ -1,12 +1,20 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
-import { stateDir, compiled } from "./runtime-paths";
-export { stateDir };
-export const dataDir = compiled || Bun.env.LODESTONE_DATA_DIR ? stateDir : resolve(stateDir, ".lodestone");
+export { stateDir as dataDir } from "./runtime-paths";
 
 export function workspaceDataPath(root: string, name: string) {
   return resolve(root, ".lodestone", name);
+}
+
+// Keep machine-specific files out of the pack repository. Notes and run configurations can be shared.
+const ignoredFiles = ["workspace.json", "registry.sqlite*", "bridge.json", "sync-manifest.json", "backups/", "icon-cache/"];
+
+export function prepareWorkspaceData(root: string) {
+  const path = workspaceDataPath(root, ".gitignore");
+  if (existsSync(path)) return;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, ignoredFiles.join("\n") + "\n", { flag: "wx" });
 }
 
 export function readJson(path: string): unknown {

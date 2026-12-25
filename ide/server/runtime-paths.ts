@@ -5,8 +5,7 @@ export const compiled = /[\\/](?:\$bunfs|~BUN)[\\/]/.test(import.meta.dir);
 export const runtimeRoot = compiled ? dirname(process.execPath) : import.meta.dir;
 export const webDir = compiled ? join(runtimeRoot, "web") : resolve(runtimeRoot, "../web/dist");
 export const bridgeDir = compiled ? join(runtimeRoot, "bridge") : resolve(runtimeRoot, "../../bridge/versions");
-export const stateDir = resolve(Bun.env.LODESTONE_DATA_DIR ?? (compiled ? platformPaths.data : join(runtimeRoot, ".data")));
-export const dbPath = Bun.env.LODESTONE_DB ?? (compiled ? join(stateDir, "registry.sqlite") : resolve(runtimeRoot, "../../.lodestone/registry.sqlite"));
+export const stateDir = resolve(Bun.env.LODESTONE_DATA_DIR ?? (compiled ? platformPaths.data : resolve(runtimeRoot, "../../.lodestone")));
 
 export function openBrowser(url: string) {
   if (!compiled || Bun.env.LODESTONE_NO_OPEN === "1") return;

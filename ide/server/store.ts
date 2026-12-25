@@ -45,7 +45,7 @@ export class RegistryStore {
 
   constructor(path: string, seeds: Snapshot[]) {
     this.db = new Database(path);
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA journal_size_limit = 67108864; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;");
     this.db.transaction(() => {
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS snapshots (
@@ -93,6 +93,11 @@ export class RegistryStore {
         }
       }
     }).immediate();
+  }
+
+  close() {
+    this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    this.db.close();
   }
 
   get activeId(): string {

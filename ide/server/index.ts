@@ -1,4 +1,4 @@
-import { checkPort, dbPath, openBrowser, webDir as dist } from "./runtime-paths";
+import { checkPort, openBrowser, webDir as dist } from "./runtime-paths";
 import { setup, findClientJar, downloadClient } from "./setup";
 import { overrideApplied, syncOverrides, syncPakkuToInstance, syncStatus, resolveSync, syncDiff } from "./instance-sync";
 import { handbookSummary, saveHandbookTrigger, renameHandbookGroup, saveHandbookEntry, deleteHandbookEntry, saveHandbookConfig } from "./handbook";
@@ -14,7 +14,7 @@ import { BridgeClient } from "./bridge-client";
 import { versionDiff } from "./diff";
 import { isRegistryKind, isSampleSnapshot, RegistryStore } from "./store";
 
-import { dataDir, object, readJson, stateDir, string, workspaceDataPath, writeJson } from "./local-json";
+import { dataDir, object, prepareWorkspaceData, readJson, string, workspaceDataPath, writeJson } from "./local-json";
 import { findBridgeJar, createPrismInstance, findPrismInstance, installBridgeToInstance, listPrismInstances, minecraftPath, PrismNotFound, updatePrismInstance, validGroup } from "./prism";
 import { pakkuSummary, preparePakkuVersion, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
 import { cachedPlatformUpdates, checkPlatformUpdates, getModrinthIcons, getModrinthProject, searchModrinth } from "./platforms";
@@ -33,7 +33,7 @@ import { assetSetupStatus, resolveBlockModel, resolveIcon, resolveMinecraftFont,
 import { scanWorkspaceSnapshot } from "./static-scan";
 import { loadRunConfigs, saveRunConfigs } from "./run-configs";
 
-const workspaceFile = resolve(stateDir, "workspace.json");
+const workspaceFile = resolve(dataDir, "workspace.json");
 
 const port = Number(Bun.env.LODESTONE_PORT ?? 4001);
 await checkPort(port);
@@ -76,10 +76,14 @@ function persistWorkspace(config: WorkspaceConfig) {
 }
 
 const saved = readJson(workspaceFile);
-const selection = parseWorkspace(saved ?? readJson(resolve(dataDir, "workspace.json")));
+const selection = parseWorkspace(saved);
 const instancePath = string(Bun.env.LODESTONE_INSTANCE_PATH);
 if (instancePath) selection.instancePath = instancePath;
 let workspace = loadWorkspaceSettings(selection, instancePath ? { instancePath } : {});
+if (workspaceRoot(workspace) && !existsSync(workspaceRoot(workspace)!)) {
+  console.warn(`The last project folder is missing: ${workspaceRoot(workspace)}`);
+  workspace = { ...workspace, packPath: null, instancePath: null };
+}
 const initialRoot = workspaceRoot(workspace);
 if (initialRoot && (saved === undefined || readJson(workspaceDataPath(initialRoot, "workspace.json")) === undefined)) {
   persistWorkspace(workspace);
@@ -138,8 +142,17 @@ function activeSnapshot() {
   return snapshot;
 }
 
-if (dbPath !== ":memory:") mkdirSync(dirname(dbPath), { recursive: true });
-const store = new RegistryStore(dbPath, sampleSnapshots);
+// Each project keeps its snapshots in its own folder. The shared folder only holds sample data.
+function openStore(root: string | null) {
+  if (root) {
+    if (!existsSync(root)) throw new Error(`The folder does not exist: ${root}`);
+    prepareWorkspaceData(root);
+  }
+  const path = Bun.env.LODESTONE_DB ?? (root ? workspaceDataPath(root, "registry.sqlite") : resolve(dataDir, "registry.sqlite"));
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  return new RegistryStore(path, sampleSnapshots);
+}
+let store = openStore(initialRoot);
 const sampleId = sampleSnapshots.at(-1)!.metadata.id;
 function scanWorkspace(config: WorkspaceConfig) {
   store.save(scanWorkspaceSnapshot(config), true);
@@ -432,9 +445,21 @@ async function executeRunConfig(config: RunConfig): Promise<RunConfigExecutionRe
 function saveWorkspace(updated: WorkspaceConfig, scan = true) {
   const root = workspaceRoot(updated);
   const rootChanged = workspaceRoot(workspace) !== root;
-  if (root && rootChanged) loadRunConfigs(root);
-  persistWorkspace(updated);
-  if (scan && root) scanWorkspace(updated);
+  const next = rootChanged ? openStore(root) : store;
+  let scanned: ReturnType<typeof scanWorkspaceSnapshot> | undefined;
+  try {
+    if (scan && root) scanned = scanWorkspaceSnapshot(updated);
+    if (root && rootChanged) loadRunConfigs(root);
+    persistWorkspace(updated);
+  } catch (error) {
+    if (next !== store) next.close();
+    throw error;
+  }
+  if (next !== store) {
+    store.close();
+    store = next;
+  }
+  if (scanned) store.save(scanned, true);
   else if (scan && workspaceRoot(workspace)) store.activate(sampleId);
   if (workspace.packPath !== updated.packPath || workspace.instancePath !== updated.instancePath) {
     reconciliationIssues = [];
@@ -807,7 +832,7 @@ async function post(request: Request, path: string) {
   if (path === "/api/progression/milestones") {
     return Response.json(saveMilestone(workspaceRoot(workspace), body, (id) => store.list("items").some((item) => item.id === id)));
   }
-  if (path === "/api/notes") return Response.json(saveNote(workspace.packPath, body));
+  if (path === "/api/notes") return Response.json(saveNote(workspaceRoot(workspace), body));
   if (path === "/api/versions/release") {
     const config = workspace;
     return queueGitOperation(() => releaseVersion(body, config));
@@ -1030,9 +1055,9 @@ const server = Bun.serve({
         return Response.json(await searchModrinth(query, minecraftVersion, loader ?? undefined));
       }
       if (url.pathname === "/api/pakku") return Response.json(pakkuSummary(workspace.packPath));
-      if (url.pathname === "/api/notes") return Response.json(loadNotes(workspace.packPath));
+      if (url.pathname === "/api/notes") return Response.json(loadNotes(workspaceRoot(workspace)));
       if (url.pathname === "/api/mods/audit") return Response.json(modAudit(
-        activeSnapshot(), pakkuSummary(workspace.packPath ?? workspace.instancePath), loadNotes(workspace.packPath),
+        activeSnapshot(), pakkuSummary(workspace.packPath ?? workspace.instancePath), loadNotes(workspaceRoot(workspace)),
       ));
       if (url.pathname === "/api/progression/equipment") {
         return Response.json(equipmentProgression(activeSnapshot(), loadEquipmentStages(workspaceRoot(workspace))));
