@@ -273,12 +273,12 @@ function entryInfo({ rootKind, relativePath }: Location) {
   return { rootKind, relativePath, namespace, entryPath, packName, id: namespace + ":" + entryPath };
 }
 
-function sync(workspace: WorkspaceConfig, location: Location) {
-  if (location.rootKind === "pack") mirrorPackFileToInstance(workspace, location.relativePath, instanceRelativePath(location.relativePath));
+async function sync(workspace: WorkspaceConfig, location: Location) {
+  if (location.rootKind === "pack") await mirrorPackFileToInstance(workspace, location.relativePath, instanceRelativePath(location.relativePath));
 }
 
-export function renameHandbookGroup(workspace: WorkspaceConfig, mods: ModEntry[] | undefined,
-  { category, subcategory, nextName }: HandbookRenameGroupRequest): HandbookRenameGroupResult {
+export async function renameHandbookGroup(workspace: WorkspaceConfig, mods: ModEntry[] | undefined,
+  { category, subcategory, nextName }: HandbookRenameGroupRequest): Promise<HandbookRenameGroupResult> {
   if (typeof category !== "string" || !category.trim() ||
       (subcategory !== undefined && typeof subcategory !== "string")) throw new Error("Invalid handbook group.");
   if (typeof nextName !== "string" || !nextName.trim() || nextName.includes("\0")) throw new Error("Enter a valid group name.");
@@ -297,7 +297,7 @@ export function renameHandbookGroup(workspace: WorkspaceConfig, mods: ModEntry[]
   });
   for (const { entry, file, data } of changes) {
     writeJson(file, data);
-    sync(workspace, entry);
+    await sync(workspace, entry);
   }
   return { updated: changes.length, summary: handbookSummary(workspace, mods) };
 }

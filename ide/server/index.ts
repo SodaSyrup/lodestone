@@ -1,3 +1,4 @@
+import { overrideApplied, syncOverrides, syncPakkuToInstance, syncStatus, resolveSync, syncDiff } from "./instance-sync";
 import { handbookSummary, saveHandbookTrigger, renameHandbookGroup, saveHandbookEntry, deleteHandbookEntry, saveHandbookConfig } from "./handbook";
 import { scanPackContent } from "./pack-content";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
@@ -13,7 +14,7 @@ import { isRegistryKind, isSampleSnapshot, RegistryStore } from "./store";
 
 import { dataDir, object, readJson, stateDir, string, workspaceDataPath, writeJson } from "./local-json";
 import { createPrismInstance, findPrismInstance, installBridgeToInstance, listPrismInstances, minecraftPath, PrismNotFound, updatePrismInstance, validGroup } from "./prism";
-import { overrideApplied, pakkuSummary, preparePakkuVersion, syncOverrides, syncPakkuToInstance, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
+import { pakkuSummary, preparePakkuVersion, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
 import { cachedPlatformUpdates, checkPlatformUpdates, getModrinthIcons, getModrinthProject, searchModrinth } from "./platforms";
 import { loadEquipmentStages, loadMilestones, loadNotes, saveEquipmentStage, saveMilestone, saveNote } from "./pack-meta";
 import { modAudit } from "./audit";
@@ -181,7 +182,7 @@ async function reloadBridge(client: BridgeClient, scope: ReloadRequest["scope"],
       if (scriptReload) watcher.markApplied(new Map([...changes].filter(([path, value]) => path === savedPath && value !== undefined)));
       else if (!separatePack(workspace)) watcher.markApplied(changes);
       else if (syncedOverrides) watcher.markApplied(new Map(
-        [...changes].filter(([path, value]) => overrideApplied(workspace.instancePath!, path, value === undefined)),
+        [...changes].filter(([path, value]) => overrideApplied(workspace, path, value === undefined)),
       ));
       publish();
     }
@@ -279,7 +280,7 @@ async function launchLinkedGame(restart: boolean) {
       if (client.live) return failure("Minecraft did not close within 15 seconds.", 504);
     }
     checkWorkspace();
-    if (separatePack(config)) syncOverrides(config);
+    if (separatePack(config)) await syncOverrides(config);
     const result = await launchPrism(config, {
       instanceDir: instance.id, world: config.prismDefaultWorld ?? undefined,
     }, cliOutput);
@@ -353,7 +354,7 @@ async function executeRunConfig(config: RunConfig): Promise<RunConfigExecutionRe
         const folder = basename(path);
         const instanceDir = config.instanceDir ??
           (folder === "minecraft" || folder === ".minecraft" ? basename(dirname(path)) : folder);
-        if (config.syncBeforeLaunch && separatePack(workspace)) syncOverrides(workspace);
+        if (config.syncBeforeLaunch && separatePack(workspace)) await syncOverrides(workspace);
         const result = await launchPrism(workspace, {
           instanceDir, world: config.world ?? workspace.prismDefaultWorld ?? undefined, background: config.background,
         }, cliOutput);
@@ -364,7 +365,7 @@ async function executeRunConfig(config: RunConfig): Promise<RunConfigExecutionRe
       case "sync_and_reload": {
         if (!bridge?.live) throw new Error("Connect to a live bridge first.");
         const synced = separatePack(workspace);
-        if (synced) syncOverrides(workspace);
+        if (synced) await syncOverrides(workspace);
         const result = await reloadBridge(bridge, config.reloadScope ?? "SERVER_DATA", synced);
         const payload = JSON.parse(result.body || "{}");
         if (result.status < 200 || result.status >= 300 || payload.success !== true) {
@@ -485,7 +486,7 @@ async function post(request: Request, path: string) {
     return Response.json(result);
   }
   if (path === "/api/handbook/trigger" || path === "/api/handbook/rename-group" || path === "/api/handbook/entry" || path === "/api/handbook/entry/delete") {
-    const result = path.endsWith("/rename-group") ? renameHandbookGroup(workspace, activeSnapshot().mods, body)
+    const result = path.endsWith("/rename-group") ? await renameHandbookGroup(workspace, activeSnapshot().mods, body)
       : path.endsWith("/trigger") ? saveHandbookTrigger(workspace, body)
       : path.endsWith("/delete") ? deleteHandbookEntry(workspace, body) : saveHandbookEntry(workspace, body);
     if (result && "updated" in result && !result.updated) return Response.json(result);
@@ -504,10 +505,10 @@ async function post(request: Request, path: string) {
     const write = path.endsWith("/toggle") ? toggleObliteratorEntry : saveObliteratorConfig;
     const result = write(workspace, body, activeSnapshot().mods);
     requireRestart();
-    if (result.rootKind === "pack" && separatePack(workspace)) syncObliteratorToInstance(workspace);
+    if (result.rootKind === "pack" && separatePack(workspace)) await syncObliteratorToInstance(workspace);
     return Response.json(result);
   }
-  if (path === "/api/obliterator/sync") return Response.json(syncObliteratorToInstance(workspace));
+  if (path === "/api/obliterator/sync") return Response.json(await syncObliteratorToInstance(workspace));
   if (path === "/api/platforms/check-updates") return Response.json(await checkPlatformUpdates(workspace.packPath, body.force === true));
   if (path === "/api/run-configs") return Response.json(saveRunConfigs(workspaceRoot(workspace), body));
   if (path === "/api/run-configs/execute") {
@@ -581,7 +582,7 @@ async function post(request: Request, path: string) {
   if (path === "/api/kubejs/script") {
     try {
       const script = createKubeJsScript(workspace, body);
-      if (script.root === "pack") mirrorPackFileToInstance(workspace, script.relativePath, instanceRelativePath(script.relativePath));
+      if (script.root === "pack") await mirrorPackFileToInstance(workspace, script.relativePath, instanceRelativePath(script.relativePath));
       return Response.json(script, { status: 201 });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") return failure("A script with this name already exists.", 409);
@@ -599,7 +600,7 @@ async function post(request: Request, path: string) {
     const scope = kubeJsReloadScope(result.relativePath);
     try {
       if (result.root === "pack") {
-        mirrorPackFileToInstance(workspace, result.relativePath, instanceRelativePath(result.relativePath));
+        await mirrorPackFileToInstance(workspace, result.relativePath, instanceRelativePath(result.relativePath));
       }
       const client = bridge;
       if (client?.live && scope && body.autoApply !== false && body.syncAndReload !== false) {
@@ -632,9 +633,9 @@ async function post(request: Request, path: string) {
     try {
       if (body.rootKind !== "instance") {
         if (basename(file) === "item_obliterator.json5" && separatePack(workspace) && obliteratorFileWorkspace(workspace, file, "pack")) {
-          syncObliteratorToInstance(workspace);
+          await syncObliteratorToInstance(workspace);
         } else {
-          mirrorPackFileToInstance(workspace, file, script?.instanceRelativePath ??
+          await mirrorPackFileToInstance(workspace, file, script?.instanceRelativePath ??
             (scriptScope || instanceRelativePath(file).startsWith("kubejs/") ? instanceRelativePath(file) : undefined));
         }
       }
@@ -643,7 +644,7 @@ async function post(request: Request, path: string) {
       }
       if (syncAndReload && client && scope) {
         const syncedOverrides = separatePack(workspace);
-        if (syncedOverrides) syncOverrides(workspace);
+        if (syncedOverrides) await syncOverrides(workspace);
         const result = await reloadBridge(client, scope, syncedOverrides);
         const payload = JSON.parse(result.body || "{}");
         return Response.json({ saved: true, reloaded: payload.success === true,
@@ -694,7 +695,8 @@ async function post(request: Request, path: string) {
       cliRunning = false;
     }
   }
-  if (path === "/api/workspace/sync-overrides") return Response.json(syncOverrides(workspace));
+  if (path === "/api/workspace/sync-resolve") return Response.json(await resolveSync(workspace, body.paths, body.action));
+  if (path === "/api/workspace/sync-overrides") return Response.json(await syncOverrides(workspace));
   if (path === "/api/prism/instances") {
     const { packPath } = workspace;
     const pack = pakkuSummary(packPath);
@@ -714,7 +716,7 @@ async function post(request: Request, path: string) {
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
         cliOutput(reason, "stderr");
-        sync = { installed: 0, cached: 0, failed: [{ name: "Pack sync", reason }], overridesCopied: 0 };
+        sync = { removed: 0, conflicts: [], installed: 0, cached: 0, failed: [{ name: "Pack sync", reason }], overridesCopied: 0 };
       }
     }
     if (body.linkAsActive === true) saveWorkspace({ ...workspace, instancePath: instance.instancePath });
@@ -943,6 +945,8 @@ const server = Bun.serve({
         return png(resolveIcon(workspace, item), "Icon not found.");
       }
       if (url.pathname === "/api/run-configs") return Response.json(loadRunConfigs(workspaceRoot(workspace)));
+      if (url.pathname === "/api/workspace/sync-status") return Response.json(await syncStatus(workspace));
+      if (url.pathname === "/api/workspace/sync-diff") return Response.json(await syncDiff(workspace, url.searchParams.get("path") ?? ""));
       if (url.pathname === "/api/workspace") return Response.json(workspace);
       if (url.pathname === "/api/pack/content") return Response.json(scanPackContent(workspace));
       if (url.pathname === "/api/prism/instances") return Response.json(await listPrismInstances(workspace.prismRoot));

@@ -1,3 +1,4 @@
+import { SyncPanel, useSyncChanges } from "./sync-panel";
 import { HandbookSidebar, HandbookBookEditor, useHandbook } from "./handbook-editor";
 import type { HandbookEntry } from "@lodestone/protocol";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
@@ -42,7 +43,7 @@ interface EntryTab {
   mode: EditorMode;
 }
 
-type Panel = "pending" | "overlay" | "git" | "output" | "problems";
+type Panel = "sync" | "pending" | "overlay" | "git" | "output" | "problems";
 interface OpenFileTab {
   key: string;
   path: string;
@@ -152,6 +153,7 @@ function App() {
   const [workspaceConfig, setWorkspaceConfig] = useState<WorkspaceConfig>();
   const [packContent, setPackContent] = useState<PackContentSummary>();
   const [packContentError, setPackContentError] = useState("");
+  const changes = useSyncChanges(workspaceRevision, revision);
   const git = useGit(workspaceRevision);
   const obliterator = useObliterator(workspaceRevision, revision);
   const obliteratorConfig = obliterator.summary?.config;
@@ -1046,6 +1048,7 @@ function App() {
       <section className="bottom-panel" aria-label="Bottom Panel">
         <div className="panel-tabs">
           <button aria-pressed={panel === "pending"} onClick={() => setPanel("pending")}>Pending Changes <span>{pending.length}</span></button>
+          <button aria-pressed={panel === "sync"} onClick={() => setPanel("sync")}>Instance Changes <span>{changes.rows.length}</span></button>
           <button aria-pressed={panel === "overlay"} onClick={() => setPanel("overlay")}>Overlay</button>
           <button aria-pressed={panel === "git"} onClick={() => setPanel("git")}>Git</button>
           <button aria-pressed={panel === "output"} onClick={() => setPanel("output")}>Bridge Output</button>
@@ -1055,6 +1058,7 @@ function App() {
         </div>
         <div className={panel === "git" ? "panel-body git-panel-body" : "panel-body"}>
           {panel === "pending" && <PendingChanges fileInput={fileInput} status={status} busy={busy} reload={reload} openFile={async (path) => { await openFile(path); }} />}
+          {panel === "sync" && <SyncPanel {...changes} refresh={() => setRevision(v => v + 1)} />}
           {panel === "overlay" && <Overlay revision={revision} live={live} />}
           {panel === "git" && <GitLogPanel key={workspaceRevision} git={git} openDiff={openGitDiff} />}
           {panel === "output" && <BridgeOutput output={output} empty="Waiting for Bridge events." runCommand={live ? runBridgeCommand : undefined} />}

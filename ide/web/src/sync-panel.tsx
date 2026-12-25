@@ -1,0 +1,58 @@
+import { useEffect, useState } from "react";
+import type { SyncConflict } from "@lodestone/protocol";
+import { postJson } from "./api";
+
+const reasons = {
+  "instance-changed": "The instance file changed.",
+  "both-changed": "Both files changed.",
+  untracked: "The instance has a different file.",
+  "removed-from-pack": "The file belongs to an earlier pack or version.",
+  "duplicate-mod": "Another file has the same mod ID.",
+};
+
+export function useSyncChanges(workspace: number, revision: number) {
+  const [rows, setRows] = useState<SyncConflict[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/workspace/sync-status", { signal: controller.signal }).then(async response => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      setRows(data);
+      setError("");
+    }).catch(e => { if (!controller.signal.aborted) setError(e.message); });
+    return () => controller.abort();
+  }, [workspace, revision]);
+  return { rows, error };
+}
+
+export function SyncPanel({ rows, error, refresh }: ReturnType<typeof useSyncChanges> & { refresh(): void }) {
+  const [message, setMessage] = useState("");
+  async function resolve(items: SyncConflict[], action: string) {
+    try {
+      await postJson("/api/workspace/sync-resolve", { paths: items.map(r => r.path), action });
+      setMessage("");
+      refresh();
+    } catch (e) { setMessage(String(e)); }
+  }
+  async function compare(path: string) {
+    try {
+      const response = await fetch("/api/workspace/sync-diff?path=" + encodeURIComponent(path));
+      const data = await response.json();
+      setMessage(response.ok ? data : data.error);
+    } catch (e) { setMessage(String(e)); }
+  }
+  if (error) return <p>{error}</p>;
+  if (!rows.length) return <p>No instance changes.</p>;
+  return <div>
+    <button disabled={!rows.some(r => r.canCopy)} onClick={() => resolve(rows.filter(r => r.canCopy), "copy-to-pack")}>Copy All Overrides to Pack</button>
+    <button onClick={() => resolve(rows, "use-pack")}>Use All Pack Versions</button>
+    {message && <pre>{message}</pre>}
+    {rows.map(row => <p key={row.path}>
+      <code>{row.path}</code> {reasons[row.reason]}{" "}
+      <button onClick={() => compare(row.path)}>Compare</button>
+      <button disabled={!row.canCopy} onClick={() => resolve([row], "copy-to-pack")}>Copy to Pack</button>
+      <button onClick={() => resolve([row], "use-pack")}>Use Pack Version</button>
+    </p>)}
+  </div>;
+}

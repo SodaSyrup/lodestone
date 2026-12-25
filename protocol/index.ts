@@ -525,7 +525,15 @@ export interface UpdatePrismInstanceRequest {
   notes?: string;
 }
 
+export interface SyncConflict {
+  path: string;
+  reason: "instance-changed" | "both-changed" | "untracked" | "removed-from-pack" | "duplicate-mod";
+  canCopy: boolean;
+}
+
 export interface PakkuSyncResult {
+  removed: number;
+  conflicts: SyncConflict[];
   installed: number;
   cached: number;
   failed: Array<{ name: string; reason: string }>;

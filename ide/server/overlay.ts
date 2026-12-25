@@ -72,7 +72,7 @@ function jarMods(path: string, file: string) {
   return mods;
 }
 
-async function scanJar(path: string, file: string): Promise<DiskMod[]> {
+export async function scanJar(path: string, file: string): Promise<DiskMod[]> {
   const zip = await openPromise(path, { lazyEntries: true, autoClose: false });
   const entries = new Map<string, string>();
   try {

@@ -1,3 +1,4 @@
+import { mirror } from "./instance-sync";
 import { constants, copyFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import type { WorkspaceConfig } from "@lodestone/protocol";
@@ -119,22 +120,5 @@ export function mirrorPackFileToInstance(workspace: WorkspaceConfig, path: strin
   const relativePath = destination ?? instanceRelativePath(path);
   if (!destination && relativePath === path) return;
 
-  const source = filePath(workspace, path);
-  const target = filePath({ ...workspace, packPath: null }, relativePath);
-  if (source.target === target.target) return;
-  const sourceStats = lstatSync(source.target);
-  const targetStats = lstatSync(target.target, { throwIfNoEntry: false });
-  if (!sourceStats.isFile() || sourceStats.nlink !== 1 ||
-      (targetStats && (!targetStats.isFile() || targetStats.nlink !== 1))) {
-    throw new Error("Sync requires regular files without links.");
-  }
-
-  mkdirSync(dirname(target.target), { recursive: true });
-  const temporary = join(dirname(target.target), `.lodestone-${crypto.randomUUID()}.tmp`);
-  try {
-    copyFileSync(source.target, temporary, constants.COPYFILE_EXCL);
-    renameSync(temporary, target.target);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
+  return mirror(workspace, path, relativePath);
 }

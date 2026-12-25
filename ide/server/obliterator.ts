@@ -1,3 +1,4 @@
+import { mirror } from "./instance-sync";
 import JSON5 from "json5";
 import { linkSync, lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -252,7 +253,7 @@ export function toggleObliteratorEntry(workspace: WorkspaceConfig, value: unknow
   return saveObliteratorConfig(workspace, config, mods);
 }
 
-export function syncObliteratorToInstance(workspace: WorkspaceConfig) {
+export async function syncObliteratorToInstance(workspace: WorkspaceConfig) {
   const location = locate(workspace.packPath, "pack", packPaths);
   if (!separatePack(workspace) || !location || !workspace.instancePath ||
       realpathSync(location.root) === realpathSync(workspace.instancePath)) {
@@ -260,6 +261,6 @@ export function syncObliteratorToInstance(workspace: WorkspaceConfig) {
   }
   const content = readConfig(workspace, location);
   parseConfig(content);
-  writeConfig(workspace, { root: workspace.instancePath, rootKind: "instance", relativePath: configPath }, content);
+  await mirror(workspace, location.relativePath, configPath);
   return { ok: true, targetPath: join(workspace.instancePath, configPath) };
 }
