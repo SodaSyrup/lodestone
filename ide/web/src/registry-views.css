@@ -55,7 +55,7 @@
 .block-properties .pills button[aria-pressed="true"] {
   color: var(--diamond);
   background: var(--diamond-well);
-  border-color: #356476;
+  border-color: var(--diamond);
 }
 .world-data { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .world-data-controls { padding: 10px 12px; display: flex; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid var(--line); }
@@ -63,12 +63,12 @@
 .world-data-controls input { flex: 1 1 160px; min-width: 0; }
 .world-data-scroll { flex: 1; }
 .world-card-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
-.world-card { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 2px; background: var(--card); box-shadow: var(--bevel); }
+.world-card { min-width: 0; padding: 12px; border: 1px solid var(--line); background: var(--card); }
 .world-card h3, .world-card h4 { margin: 0 0 6px; }
 .world-card p { margin: 8px 0; }
 .world-card section { margin-top: 14px; }
 .world-badges { margin-top: 8px; }
-.world-badge { border: 1px solid var(--line); border-radius: 2px; padding: 2px 6px; font-size: .85em; background: var(--raised); box-shadow: var(--bevel); }
+.world-badge { padding: 1px 5px; font: 11px/1.35 system-ui, sans-serif; background: var(--raised); }
 .hitbox { height: 112px; display: flex; align-items: flex-end; justify-content: center; gap: 8px; border-bottom: 1px solid var(--line); }
 .hitbox-entity { border: 1px solid #70b7ff; background: #70b7ff33; }
 .hitbox-player { border: 1px dashed #8290a1; }
@@ -85,14 +85,13 @@
 }
 .blockstate-editor .blockstate-header h2 { margin: 0; }
 .block-entity-badge {
-  padding: 3px 8px;
+  padding: 1px 5px;
+  font: 11px/1.35 system-ui, sans-serif;
   overflow-wrap: anywhere;
 }
 .block-entity-badge, .block-entity-filter[aria-pressed="true"], .block-controls button[aria-pressed="true"] {
   color: var(--diamond);
   background: var(--diamond-well);
-  border: 1px solid #356476;
-  border-radius: 4px;
 }
 .block-details {
   margin-top: 16px;
@@ -114,7 +113,5 @@
   flex: none;
   margin-right: 8px;
   padding: 2px 6px;
-  border-radius: 999px;
   font-size: .85em;
 }
-.block-entity-filter[aria-pressed="true"] { border-radius: 999px; }
