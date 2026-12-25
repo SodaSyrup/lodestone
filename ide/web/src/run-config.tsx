@@ -1,3 +1,4 @@
+import { Icon } from "./workbench";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { PrismListResponse, WorkspaceConfig, RunConfig, RunConfigExecutionResult, RunConfigKind, RunConfigState } from "@lodestone/protocol";
 import { postJson } from "./api";
@@ -64,7 +65,7 @@ export function RunToolbar({ showOutput, log }: {
     }
   }
 
-  const startLabel = active ? `${running ? "Running" : "Start"}: ${active.name}` : "Start configuration";
+  const startLabel = active ? `${running ? "Running" : "Run"}: ${active.name}` : "Start configuration";
   return <div className="run-toolbar" role="group" aria-label="Run configurations" aria-busy={running}>
     <select aria-label="Run configuration" title={loadError || active?.name || "Run configuration"}
       value={state?.activeId ?? ""} disabled={running || saving || !state?.configs.length}
@@ -73,9 +74,9 @@ export function RunToolbar({ showOutput, log }: {
       {state?.configs.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
     </select>
     <button className="run-start" type="button" aria-label={startLabel} title={startLabel}
-      disabled={!active || running || saving} onClick={() => void run()}>{running ? "…" : "▶"}</button>
+      disabled={!active || running || saving} onClick={() => void run()}>{running ? "…" : <Icon name="play" />}</button>
     <button type="button" aria-label="Edit Configurations" title="Edit Configurations"
-      disabled={!state || running || saving} onClick={() => setEditing(true)}>⚙</button>
+      disabled={!state || running || saving} onClick={() => setEditing(true)}><Icon name="settings" /></button>
     {editing && state && <RunConfigDialog state={state} save={save} close={() => setEditing(false)} />}
   </div>;
 }
@@ -173,12 +174,15 @@ export function RunConfigDialog({ state, save, close }: {
   return <dialog className="run-config-dialog" ref={dialog} onClose={close}
     onCancel={(event) => { if (saving) event.preventDefault(); }} aria-labelledby="run-config-title">
     <form onSubmit={submit}>
-      <h2 id="run-config-title">Edit Run Configurations</h2>
+      <header className="workspace-modal-header">
+        <h2 id="run-config-title">Edit run configurations</h2>
+        <button type="button" className="icon-button" disabled={saving} aria-label="Close dialog" onClick={close}><Icon name="close" /></button>
+      </header>
       <fieldset disabled={saving} className="run-config-layout">
         <div className="run-config-nav">
           <div className="run-config-list" aria-label="Configurations">
             {configs.map(({ id, name }) => <button type="button" key={id} aria-pressed={id === selectedId}
-              title={name} onClick={() => setSelectedId(id)}>{name || "Unnamed Configuration"}</button>)}
+              title={name} onClick={() => setSelectedId(id)}>{name || "Unnamed configuration"}</button>)}
           </div>
           <div className="run-config-list-actions">
             <button type="button" onClick={add} disabled={configs.length >= 100}>+ Add</button>
@@ -204,7 +208,7 @@ export function RunConfigDialog({ state, save, close }: {
               <input maxLength={255} placeholder="Use the workspace instance" value={selected.instanceDir ?? ""}
                 onChange={(event) => update({ instanceDir: event.target.value || undefined })} />
             </label>
-            <label>Boot Directly Into World
+            <label>Boot directly into world
               <input list="run-config-worlds" placeholder={prism?.workspace.prismDefaultWorld ?? "New World"}
                 value={selected.world ?? ""} onChange={(event) => update({ world: event.target.value || undefined })} />
             </label>
@@ -214,7 +218,7 @@ export function RunConfigDialog({ state, save, close }: {
             <label className="run-config-check">
               <input type="checkbox" checked={selected.background ?? false}
                 onChange={(event) => update({ background: event.target.checked })} />
-              Run in Background
+              Run in background
             </label>
             <label className="run-config-check">
               <input type="checkbox" checked={selected.syncBeforeLaunch ?? true}
@@ -225,8 +229,8 @@ export function RunConfigDialog({ state, save, close }: {
           {selected.kind === "sync_and_reload" && <label>Reload scope
             <select value={selected.reloadScope ?? "SERVER_DATA"}
               onChange={(event) => update({ reloadScope: event.target.value as RunConfig["reloadScope"] })}>
-              <option value="SERVER_DATA">Server Data</option>
-              <option value="CLIENT_ASSETS">Client Assets</option>
+              <option value="SERVER_DATA">Server data</option>
+              <option value="CLIENT_ASSETS">Client assets</option>
             </select>
           </label>}
           {selected.kind === "pakku" && <>
@@ -246,11 +250,11 @@ export function RunConfigDialog({ state, save, close }: {
                 onChange={(event) => update({ command: event.target.value })} />
             </label>
             {argumentsEditor(selected, "args")}
-            <label>Working directory
+            <label>Working folder
               <select value={selected.cwd ?? "pack"}
                 onChange={(event) => update({ cwd: event.target.value as RunConfig["cwd"] })}>
-                <option value="pack">Pack Folder</option>
-                <option value="instance">Instance Folder</option>
+                <option value="pack">Pack folder</option>
+                <option value="instance">Instance folder</option>
               </select>
             </label>
           </>}

@@ -10,7 +10,8 @@ import {
 import { Compare, CompareSidebar, getJson, snapshotLabel, type Comparison } from "./compare";
 import { Inspector, JsonPane, Scope, VisualEditor, editorModes, type EditorMode } from "./editor";
 import { AssetRevision, makeCatalog } from "./visuals";
-import { Explorer, Icon, QuickOpen, SearchPane, entryKey, entryName, namespace, registryKinds, registryLabels, type ExplorerKind } from "./workbench";
+import { StartScreen } from "./start-screen";
+import { Explorer, GameIcon, Icon, QuickOpen, SearchPane, entryKey, entryName, namespace, registryKinds, registryLabels, type ExplorerKind } from "./workbench";
 import { EditAnywhereContext, EditAnywhereMenu, type EditAnywhereTarget } from "./context-menu";
 import { postJson } from "./api";
 import { ModCard, ModsSidebar, Progression, ProgressionSidebar, useModAudit, useProgression } from "./pack-views";
@@ -204,7 +205,14 @@ function App() {
   const live = status?.connection === "live";
   const activeEntry = !editor && !activeFile ? entry : undefined;
   const inspector = detail && activeEntry && activeEntry.kind !== "blocks" ? { detail, kind: activeEntry.kind } : undefined;
-  const inspectorOpen = inspectorPref === "auto" ? !!inspector : inspectorPref === "open";
+  const [wide, setWide] = useState(() => window.innerWidth >= 1100);
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 1100px)");
+    const update = () => setWide(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  const inspectorOpen = inspectorPref === "auto" ? wide && !!inspector : inspectorPref === "open";
   const toggleInspector = () => setInspectorPref(inspectorOpen ? "closed" : "open");
   const copyId = editor?.kind === "mods" ? editor.id : activeEntry?.id;
   const hasTabs = !!(workspace.tabs.length || openFiles.length || documents.length);
@@ -790,7 +798,14 @@ function App() {
     setPanelOpen(true);
   }
 
+  function switchPack() {
+    if ((handbook.dirty || currentFiles.current.some(tab => tab.dirty)) &&
+        !window.confirm("Switching packs will discard unsaved changes. Continue?")) return;
+    window.dispatchEvent(new Event("switch-pack"));
+  }
+
   const commands = [
+    ...(!busy && activeId ? [{ name: "New Version...", run: () => setModal("version") }] : []),
     { name: "New Visual Recipe (KubeJS)...", run: () => openRecipeWizard() },
     ...(Object.keys(sidebarLabels) as SidebarView[]).map((view) => ({
       name: `Show ${sidebarLabels[view]}`, run: () => showSidebar(view),
@@ -833,11 +848,7 @@ function App() {
       { label: "Toggle Bottom Panel", shortcut: "Ctrl+J", run: () => setPanelOpen((value) => !value) },
     ] },
     { label: "Workspace", items: [
-      { label: "Switch Pack...", run: () => {
-        if ((handbook.dirty || currentFiles.current.some(tab => tab.dirty)) &&
-            !window.confirm("Switching packs will discard unsaved changes. Continue?")) return;
-        window.dispatchEvent(new Event("switch-pack"));
-      } },
+      { label: "Switch Pack...", run: switchPack },
       { label: "Workspace Settings...", run: () => setModal("bridge") },
       { label: "Prism Launcher...", run: openPrism },
       { label: "Pakku...", run: openPakku },
@@ -857,6 +868,8 @@ function App() {
     ] },
   ];
 
+  const reloadScopes = new Set(pending.map(({ scope }) => scope)).size;
+  const stackCount = (count: number) => count > 99 ? "99+" : count;
   const applying = busy || status?.applying;
   return <EditAnywhereContext.Provider value={{
     openItemMenu: (event, itemId) => openEditAnywhere(event, { itemId }),
@@ -878,7 +891,6 @@ function App() {
           {!status && <option value="">Snapshots</option>}
           {snapshots.map((item) => <option key={item.id} value={item.id}>{snapshotLabel(item)}{item.frozen ? " (frozen)" : ""}</option>)}
         </select>
-        <button className="title-new-version" disabled={!activeId || busy} onClick={() => setModal("version")} title="Create a new version">New Version</button>
         <RunToolbar showOutput={showOutput} log={log} />
         <div className="title-live-status">{applying ? <span className="live-status-pill applying" role="status"><span />Applying…</span>
           : live && status?.restartRequired ? <div className="live-status-actions">
@@ -888,7 +900,7 @@ function App() {
             onClick={() => void bridgeAction("refresh")}><span />Live · In Sync</button>
           : <div className="live-status-actions">
             <span className="live-status-pill" title={connection} role="status"><span />Offline</span>
-            {instancePath && <button className="primary-button" disabled={busy} type="button"
+            {instancePath && <button title="Sync the pack, update the bridge and start the game" className="primary-button" disabled={busy} type="button"
               onClick={() => void bridgeAction(retry ?? "boot", !!retry)}>{retry ? "Launch Anyway" : "Play"}</button>}
           </div>}</div>
         <button className="icon-button" aria-label="Toggle Inspector" aria-pressed={inspectorOpen}
@@ -909,15 +921,15 @@ function App() {
             showSidebar(view, true);
             if (view === "handbook" && editor?.kind !== "handbook" && window.innerWidth > 620) openHandbook();
             if (view === "progression" && editor?.kind !== "progression" && window.innerWidth > 620) openProgression();
-          }}><Icon name={view} />
-          {view === "git" && gitCount > 0 && <span className="activity-count">{gitCount}</span>}
-          {view === "mods" && modAlertCount > 0 && <span className="activity-count">{modAlertCount}</span>}
-          {view === "obliterator" && obliteratorCount > 0 && <span className="activity-count">{obliteratorCount}</span>}
-          {view === "kubejs" && kubeJsErrorCount > 0 && <span className="activity-count kubejs-count">{kubeJsErrorCount}</span>}
+          }}><GameIcon name={view} />
+          {view === "git" && gitCount > 0 && <span className="activity-count">{stackCount(gitCount)}</span>}
+          {view === "mods" && modAlertCount > 0 && <span className="activity-count">{stackCount(modAlertCount)}</span>}
+          {view === "obliterator" && obliteratorCount > 0 && <span className="activity-count">{stackCount(obliteratorCount)}</span>}
+          {view === "kubejs" && kubeJsErrorCount > 0 && <span className="activity-count kubejs-count">{stackCount(kubeJsErrorCount)}</span>}
         </button>)}
         <button aria-label={`Pending Changes (${pending.length})`} title="Pending Changes"
-          aria-pressed={panelOpen && panel === "pending"} onClick={showPending}><Icon name="pending" />
-          {!!pending.length && <span className="activity-count">{pending.length}</span>}</button>
+          aria-pressed={panelOpen && panel === "pending"} onClick={showPending}><GameIcon name="pending" />
+          {!!pending.length && <span className="activity-count">{stackCount(pending.length)}</span>}</button>
       </nav>
       <aside className="left-sidebar" aria-label={sidebarLabels[sidebarView]} hidden={!sidebarOpen}>
         <div className="sidebar-heading">{sidebarLabels[sidebarView]}</div>
@@ -978,7 +990,7 @@ function App() {
       </aside>
       {sidebarOpen && <PanelSplitter panel="leftWidth" size={leftWidth} resize={setLeftWidth} label="Resize Left Sidebar" />}
       <main className="editor-stack" aria-label="Editor workbench">
-        <div className="editor-tabs" aria-label="Open editors">
+        {hasTabs && <div className="editor-tabs" aria-label="Open editors">
           {workspace.tabs.map((tab) => <EditorTab key={tab.key} id={tab.key} icon={tab.kind}
             label={entryName(tab.id)} title={tab.registry ? `${tab.id} · ${tab.registry}` : tab.id}
             active={tab.key === selected} focus={focusTab} close={closeTab} />)}
@@ -987,7 +999,7 @@ function App() {
             title={tab.path} active={tab.key === selected} focus={focusTab} close={closeTab} />)}
           {documents.map((tab) => <EditorTab key={tab.key} id={tab.key} icon={tab.kind === "recipe-wizard" ? "recipes" : tab.kind} label={tab.label}
             title={tab.kind === "git" ? tab.selection.path : tab.label} active={tab.key === selected} focus={focusTab} close={closeTab} />)}
-        </div>
+        </div>}
         <div className="editor-document" hidden={!!editor || !!activeFile}>
           {entry && <>
             <div className="breadcrumb-bar">
@@ -1009,9 +1021,12 @@ function App() {
               {entry.mode !== "Visual" && <JsonPane key={entry.key} entry={detail.entry} />}
             </div> : <p className="pane-message" role={detailError ? "alert" : "status"}>{detailError ?? "Loading entry…"}</p>}
           </>}
-          {!entry && <div className="empty-editor"><Icon name="brand" /><p>
-            {statusError || snapshotError || (!snapshot && "Loading snapshot…") || "Open an entry from Explorer or Quick Open."}
-          </p></div>}
+          {!entry && !editor && !activeFile && (statusError || snapshotError || !snapshot
+            ? <div className="empty-editor"><Icon name="brand" /><p>{statusError || snapshotError || "Loading snapshot…"}</p></div>
+            : <StartScreen name={pakku.summary?.name || packPath?.split(/[\\/]/).filter(Boolean).at(-1) || "Sample data"}
+              version={pakku.summary?.version || version} search={() => setModal("quick")}
+              newRecipe={packPath || instancePath ? () => openRecipeWizard() : undefined}
+              browseMods={() => showSidebar("mods")} switchPack={switchPack} settings={() => setModal("bridge")} />)}
         </div>
         {openFiles.map(({ key, ...file }) => <div key={key} className="file-document" hidden={key !== activeFileKey}>
           <WorkspaceFile separateInstance={separateInstance} instanceOnly={!packPath} key={file.revision} {...file} canReload={live && (file.reloadScope === "SERVER_DATA" || file.reloadScope === "CLIENT_ASSETS")}
@@ -1070,12 +1085,12 @@ function App() {
       <PanelSplitter panel="bottomHeight" size={bottomHeight} resize={setBottomHeight} label="Resize Bottom Panel" />
       <section className="bottom-panel" aria-label="Bottom Panel">
         <div className="panel-tabs">
-          <button aria-pressed={panel === "pending"} onClick={() => setPanel("pending")}>Pending Changes <span>{pending.length}</span></button>
-          <button aria-pressed={panel === "sync"} onClick={() => setPanel("sync")}>Instance Changes <span>{changes.rows.length}</span></button>
+          <button aria-pressed={panel === "pending"} onClick={() => setPanel("pending")}>Pending Changes {pending.length > 0 && <span>{(pending.length).toLocaleString("en-US")}</span>}</button>
+          <button aria-pressed={panel === "sync"} onClick={() => setPanel("sync")}>Instance Changes {changes.rows.length > 0 && <span>{(changes.rows.length).toLocaleString("en-US")}</span>}</button>
           <button aria-pressed={panel === "overlay"} onClick={() => setPanel("overlay")}>Overlay</button>
           <button aria-pressed={panel === "git"} onClick={() => setPanel("git")}>Git</button>
           <button aria-pressed={panel === "output"} onClick={() => setPanel("output")}>Bridge Output</button>
-          <button aria-pressed={panel === "problems"} onClick={() => setPanel("problems")}>Problems <span>{bridgeProblems.length + kubeJsErrorCount}</span></button>
+          <button aria-pressed={panel === "problems"} onClick={() => setPanel("problems")}>Problems {bridgeProblems.length + kubeJsErrorCount > 0 && <span>{(bridgeProblems.length + kubeJsErrorCount).toLocaleString("en-US")}</span>}</button>
           <button className="icon-button panel-close" aria-label="Close Bottom Panel" title="Close Bottom Panel"
             onClick={() => setPanelOpen(false)}><Icon name="close" /></button>
         </div>
@@ -1093,7 +1108,7 @@ function App() {
       </section>
     </>}
     <footer className="status-bar">
-      <span className="connection"><span className={`status-dot ${live ? "live" : ""}`} />{connection}</span>
+      <span className="connection" title={`Protocol v${status?.snapshot.protocolVersion ?? PROTOCOL_VERSION}`}><span className={`status-dot ${live ? "live" : ""}`} />{connection}</span>
       {status && <><span>{version}</span><span>MC {status.snapshot.minecraftVersion}
         {status.snapshot.loader && ` · ${pakkuLoaderLabels[status.snapshot.loader]}`}</span></>}
       <GitBranchWidget key={workspaceRevision} git={git} showOutput={showOutput}
@@ -1102,13 +1117,12 @@ function App() {
       {status?.sample && <span>Sample</span>}
       <span className="status-fill" />
       {snapshot && <span className="registry-summary">{[...registryKinds, "blocks" as const].map((kind) =>
-        `${snapshot[kind]?.length ?? 0} ${kind === "blocks" ? "Blocks" : registryLabels[kind]}`).join(" · ")}</span>}
-      <span>{new Set(pending.map(({ scope }) => scope)).size} reload scopes</span>
-      <span>UTF-8</span><span>Protocol v{status?.snapshot.protocolVersion ?? PROTOCOL_VERSION}</span>
+        `${(snapshot[kind]?.length ?? 0).toLocaleString("en-US")} ${kind === "blocks" ? "Blocks" : registryLabels[kind]}`).join(" · ")}</span>}
+      {reloadScopes > 0 && <span>{reloadScopes.toLocaleString("en-US")} reload {reloadScopes === 1 ? "scope" : "scopes"}</span>}
     </footer>
     {notice && <div className="notice" role="status">{notice}<button className="icon-button" aria-label="Dismiss message"
       onClick={() => setNotice("")}><Icon name="close" /></button></div>}
-    {modal === "quick" && <QuickOpen {...obliteratorFilter} close={() => setModal(undefined)} commands={commands}
+    {modal === "quick" && <QuickOpen {...obliteratorFilter} close={() => setModal((current) => current === "quick" ? undefined : current)} commands={commands}
       activeId={activeId} revision={revision} catalog={catalog} select={select} />}
     {modal === "version" && <VersionDialog current={version} isRepo={git.status?.isRepo === true}
       hasManifest={pakku.summary?.hasManifest === true} close={() => setModal(undefined)}
@@ -1133,7 +1147,7 @@ function App() {
       catalog={catalog} snapshot={snapshot} obliterator={obliterator} writable={!!(packPath || instancePath)}
       inspectItem={(id) => { select("items", id); setInspectorPref("open"); }}
       newRecipe={(id) => openRecipeWizard({ outputItem: id })}
-      addTooltip={(id) => onKubeJsAction({ action: "add_tooltip", id })}
+      addTooltip={(id, tooltip) => onKubeJsAction({ action: "add_tooltip", id, tooltip })}
       viewProgression={(id) => {
         progression.setFocus(id);
         progression.setMode("Crafting Tree");
@@ -1241,7 +1255,7 @@ function PendingChanges({ status, busy, reload, openFile, fileInput }: {
       event.preventDefault();
       void openFile(path.trim());
     }}>
-      <input ref={fileInput} aria-label="Workspace file path" placeholder="Relative file path" value={path} onChange={(event) => setPath(event.target.value)} />
+      <input ref={fileInput} aria-label="Workspace file path" placeholder="Open a file by path, for example config/fml.toml" value={path} onChange={(event) => setPath(event.target.value)} />
       <button disabled={!path.trim()}>Open File</button>
     </form>
     {!changes.length && <p className="pane-message">No pending changes.</p>}

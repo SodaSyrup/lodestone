@@ -1,0 +1,60 @@
+.start-screen {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  container-type: inline-size;
+  background: #414141 url("/api/texture?path=minecraft:block/deepslate_tiles") repeat center / 64px;
+  image-rendering: pixelated;
+  box-shadow: inset 0 0 0 100vmax #000000a8;
+}
+.start-menu {
+  margin: auto;
+  display: grid;
+  width: min(400px, 100% - 24px);
+  padding-block: 36px;
+  gap: 8px;
+  text-align: center;
+  color: #ccc;
+  overflow-wrap: anywhere;
+}
+.start-screen .start-menu h1 {
+  position: relative;
+  justify-self: center;
+  font: 48px/1.2 var(--pixel);
+  color: white;
+  text-shadow: 4px 4px 0 #3f3f3f;
+}
+.start-screen .start-menu h1 span {
+  position: absolute;
+  top: 88%;
+  left: 55%;
+  width: max-content;
+  max-width: min(270px, 40cqw);
+  color: #ffff55;
+  text-shadow: 2px 2px 0 #3f3f15;
+  font: 16px/1.1 var(--pixel);
+  rotate: -12deg;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .start-screen .start-menu h1 span { animation: splash-pulse 1.6s ease-in-out infinite alternate; }
+}
+@keyframes splash-pulse { to { scale: 1.05; } }
+.start-menu p { margin: 44px 0 18px; }
+.start-menu > div { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.start-menu button {
+  min-height: 40px;
+  font: 16px/1.15 var(--pixel);
+  text-shadow: 2px 2px 0 #252525;
+  color: white;
+  background: #555;
+  border: 2px solid #000;
+  box-shadow: inset 2px 2px #888, inset -2px -2px #333;
+}
+.start-menu button:is(:hover, :focus-visible):enabled { background: #626262; border-color: white; }
+.start-menu button:disabled { background: #333; color: #aaa; text-shadow: none; }
+.start-menu small { margin-top: 12px; font-size: 12px; }
+@container (width < 560px) {
+  .start-screen .start-menu h1 { font-size: 32px; }
+  .start-screen .start-menu h1 span { left: 50%; translate: -30% 10px; max-width: 75cqw; }
+  .start-menu p { margin-top: 60px; }
+}

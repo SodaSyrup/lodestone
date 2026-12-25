@@ -2,7 +2,7 @@ import { EditAnywhereContext } from "./context-menu";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { BlockEntry, EmiStackGroup, ObliteratorConfig, RegistryEntry, RegistryKind, Snapshot } from "@lodestone/protocol";
 import { getJson } from "./compare";
-import { Slot, type SelectEntry, type VisualCatalog } from "./visuals";
+import { AssetRevision, Slot, type SelectEntry, type VisualCatalog } from "./visuals";
 import { matchObliteratorItem } from "./obliterator";
 
 export const registryLabels = { items: "Items", tags: "Tags", recipes: "Recipes" } as const;
@@ -11,6 +11,8 @@ const explorerLabels = { ...registryLabels, blocks: "Blocks" };
 export const registryKinds: RegistryKind[] = ["items", "tags", "recipes"];
 
 const paths = {
+  play: "M5 2l10 7-10 7z",
+  settings: "M7 1h4l.5 2.5 2 .9 2.2-1.1 1.5 3-2 1.6v2.2l2 1.6-1.5 3-2.2-1.1-2 .9L11 17H7l-.5-2.5-2-.9-2.2 1.1-1.5-3 2-1.6V7.9l-2-1.6 1.5-3 2.2 1.1 2-.9z M12 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
   brand: "M9 1 16 5v8l-7 4-7-4V5z M2 5l7 4 7-4M9 9v8",
   explorer: "M6 4V2h7l3 3v9h-2M3 5h7l3 3v8H3z M6 10h4m-4 3h4",
   search: "M13 8a5 5 0 1 1-10 0 5 5 0 0 1 10 0zm-1.5 3.5L16 16",
@@ -40,6 +42,20 @@ const paths = {
 export function Icon({ name }: { name: keyof typeof paths }) {
   return <svg className={`icon icon-${name}`} aria-hidden="true" viewBox="0 0 18 18" fill="none"
     stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>;
+}
+
+const gameTextures = {
+  explorer: "item/compass_16", search: "item/spyglass", compare: "item/comparator", git: "block/oak_sapling", mods: "item/bundle",
+  handbook: "item/written_book", progression: "item/iron_pickaxe", world: "item/ender_pearl", kubejs: "block/command_block_front",
+  configs: "item/redstone", obliterator: "item/barrier", pending: "item/clock_00",
+};
+
+export function GameIcon({ name }: { name: keyof typeof gameTextures }) {
+  const revision = useContext(AssetRevision);
+  const [failed, setFailed] = useState<string>();
+  const params = new URLSearchParams({ path: `minecraft:${gameTextures[name]}`, v: revision });
+  return failed === revision ? <Icon name={name} />
+    : <img key={revision} alt="" width="32" height="32" src={`/api/texture?${params}`} onError={() => setFailed(revision)} />;
 }
 
 export function namespace(id: string) {
@@ -130,9 +146,11 @@ export function Explorer({ snapshot, catalog, active, select, loading, error, ob
     return { kind, folders: [...folders].sort(([a], [b]) => a.localeCompare(b)), grouped, count };
   }), [snapshot, query, filterBlockEntities, hideObliterated, blacklisted, itemGroups]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const isOpen = (key: string, initial: boolean) => expanded[key] ?? initial;
+  // Folders opened or closed during a search do not change the unfiltered tree.
+  const treeKey = (key: string) => query ? `search:${key}` : key;
+  const isOpen = (key: string, initial: boolean) => expanded[treeKey(key)] ?? initial;
   const toggle = (key: string, initial: boolean) =>
-    setExpanded((current) => ({ ...current, [key]: !(current[key] ?? initial) }));
+    setExpanded((current) => ({ ...current, [treeKey(key)]: !(current[treeKey(key)] ?? initial) }));
 
   function renderEntry(kind: ExplorerKind, entry: RegistryEntry | BlockEntry) {
     const key = entryKey(kind, entry.id, "registry" in entry ? entry.registry : undefined);
@@ -147,11 +165,11 @@ export function Explorer({ snapshot, catalog, active, select, loading, error, ob
   }
 
   return <>
-    <div className="sidebar-controls"><input type="search" aria-label="Filter explorer" placeholder="Filter registry tree"
+    <div className="sidebar-controls"><input type="search" aria-label="Filter explorer" placeholder="Filter items, tags, recipes"
       maxLength={200} value={filter} onChange={(event) => setFilter(event.target.value)} />
       <div className="explorer-filters">
         {blacklisted.size > 0 && <button className="obliterator-filter" aria-pressed={hideObliterated} onClick={toggleObliterated}>
-          {hideObliterated ? `Hide Obliterated (${blacklisted.size})` : "Show Obliterated"}
+          Hide obliterated ({blacklisted.size.toLocaleString("en-US")})
         </button>}
         {!!stackGroups?.length && <button className="obliterator-filter" aria-pressed={groupItems} onClick={() => {
           setGroupItems(!groupItems);
@@ -163,11 +181,11 @@ export function Explorer({ snapshot, catalog, active, select, loading, error, ob
       {error && <p className="pane-message" role="alert">{error}</p>}
       {loading && !snapshot && <p className="pane-message" role="status">Loading registries…</p>}
       {snapshot && groups.map(({ kind, folders, grouped, count }) => {
-        const open = isOpen(kind, kind === "recipes" || !!query);
+        const open = isOpen(kind, !!query);
         return <section key={kind}>
           <div className="tree-group-row">
-            <button className="tree-group" aria-expanded={open} onClick={() => toggle(kind, kind === "recipes" || !!query)}>
-              <Icon name="chevron" /><Icon name={kind} />{explorerLabels[kind]}<span className="tree-count">{count}</span>
+            <button className="tree-group" aria-expanded={open} onClick={() => toggle(kind, !!query)}>
+              <Icon name="chevron" /><Icon name={kind} />{explorerLabels[kind]}<span className="tree-count">{count.toLocaleString("en-US")}</span>
             </button>
             {kind === "blocks" && hasBlockEntities &&
               <button className="block-entity-filter" aria-pressed={blockEntitiesOnly} onClick={() => {
@@ -181,18 +199,18 @@ export function Explorer({ snapshot, catalog, active, select, loading, error, ob
             return <div key={key}>
               <button className="tree-folder emi-group" aria-expanded={show} onClick={() => toggle(key, !!query)}>
                 <Icon name="chevron" /><EntryIcon kind="items" entry={entries[0]} catalog={catalog} />
-                <span>{group.name}</span><span className="tree-count">{entries.length}</span>
+                <span>{group.name}</span><span className="tree-count">{entries.length.toLocaleString("en-US")}</span>
               </button>
               {show && entries.map((entry) => renderEntry(kind, entry))}
             </div>;
           })}
           {open && folders.map(([name, entries]) => {
             const folder = `${kind}:${name}`;
-            const initial = !!query || name === "kubejs" || (kind === "blocks" && (name === "minecraft" || !!filterBlockEntities));
+            const initial = !!query || name === "kubejs" || (kind === "blocks" && !!filterBlockEntities);
             const show = isOpen(folder, initial);
             return <div key={folder}>
               <button className="tree-folder" aria-expanded={show} onClick={() => toggle(folder, initial)}>
-                <Icon name="chevron" /><Icon name="folder" />{name}<span className="tree-count">{entries.length}</span>
+                <Icon name="chevron" /><Icon name="folder" />{name}<span className="tree-count">{entries.length.toLocaleString("en-US")}</span>
               </button>
               {show && entries.map((entry) => renderEntry(kind, entry))}
             </div>;
