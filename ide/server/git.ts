@@ -1,3 +1,4 @@
+import { runtimeRoot } from "./runtime-paths";
 import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
@@ -189,7 +190,7 @@ async function requireRepository(workspace: WorkspaceConfig) {
 
 export async function validateBranchName(branch: unknown): Promise<string> {
   if (typeof branch !== "string" || !/^[a-zA-Z0-9_][a-zA-Z0-9_./-]*$/.test(branch) ||
-      !(await git(import.meta.dir, ["check-ref-format", "--branch", branch])).ok) {
+      !(await git(runtimeRoot, ["check-ref-format", "--branch", branch])).ok) {
     throw new Error("Enter a valid branch name.");
   }
   return branch;

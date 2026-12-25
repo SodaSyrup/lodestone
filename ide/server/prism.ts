@@ -1,3 +1,4 @@
+import { bridgeDir, compiled } from "./runtime-paths";
 import { createHash } from "node:crypto";
 import { accessSync, constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { platformPaths } from "./platform-paths";
@@ -211,8 +212,8 @@ function jarHash(path: string) {
 
 export function findBridgeJar(loader: keyof typeof loaderIds, minecraftVersion: string) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,63}$/.test(minecraftVersion)) return;
-  const lib = resolve(import.meta.dir, "../../bridge/versions", `${minecraftVersion}-${loader}/build/libs`);
-  const jars = bridgeFiles(lib).filter((name) => name.endsWith(`-${loader}.jar`) &&
+  const lib = compiled ? bridgeDir : resolve(bridgeDir, `${minecraftVersion}-${loader}/build/libs`);
+  const jars = bridgeFiles(lib).filter((name) => name.endsWith(`+${minecraftVersion}-${loader}.jar`) &&
     !/-(?:sources|dev)-[^-]+\.jar$/.test(name));
   return jars.map((name) => ({ path: join(lib, name), modified: statSync(join(lib, name)).mtimeMs }))
     .sort((a, b) => b.modified - a.modified || b.path.localeCompare(a.path))[0]?.path;

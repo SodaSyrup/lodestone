@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": ["protocol", "ide/server", "ide/web"],
   "scripts": {
+    "package": "bun scripts/package.ts",
     "dev": "bun run --parallel --filter '@lodestone/{server,web}' dev",
     "typecheck": "tsc --noEmit",
     "build": "bun run --filter @lodestone/web build"

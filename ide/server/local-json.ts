@@ -1,8 +1,9 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
-export const stateDir = resolve(Bun.env.LODESTONE_DATA_DIR ?? resolve(import.meta.dir, ".data"));
-export const dataDir = Bun.env.LODESTONE_DATA_DIR ? stateDir : resolve(stateDir, ".lodestone");
+import { stateDir, compiled } from "./runtime-paths";
+export { stateDir };
+export const dataDir = compiled || Bun.env.LODESTONE_DATA_DIR ? stateDir : resolve(stateDir, ".lodestone");
 
 export function workspaceDataPath(root: string, name: string) {
   return resolve(root, ".lodestone", name);

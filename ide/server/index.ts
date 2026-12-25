@@ -1,3 +1,4 @@
+import { checkPort, dbPath, openBrowser, webDir as dist } from "./runtime-paths";
 import { setup, findClientJar, downloadClient } from "./setup";
 import { overrideApplied, syncOverrides, syncPakkuToInstance, syncStatus, resolveSync, syncDiff } from "./instance-sync";
 import { handbookSummary, saveHandbookTrigger, renameHandbookGroup, saveHandbookEntry, deleteHandbookEntry, saveHandbookConfig } from "./handbook";
@@ -33,6 +34,9 @@ import { scanWorkspaceSnapshot } from "./static-scan";
 import { loadRunConfigs, saveRunConfigs } from "./run-configs";
 
 const workspaceFile = resolve(stateDir, "workspace.json");
+
+const port = Number(Bun.env.LODESTONE_PORT ?? 4001);
+await checkPort(port);
 
 function parseWorkspace(value: unknown): WorkspaceConfig {
   const saved = object(value);
@@ -134,7 +138,6 @@ function activeSnapshot() {
   return snapshot;
 }
 
-const dbPath = Bun.env.LODESTONE_DB ?? resolve(import.meta.dir, "../../.lodestone/registry.sqlite");
 if (dbPath !== ":memory:") mkdirSync(dirname(dbPath), { recursive: true });
 const store = new RegistryStore(dbPath, sampleSnapshots);
 const sampleId = sampleSnapshots.at(-1)!.metadata.id;
@@ -144,7 +147,6 @@ function scanWorkspace(config: WorkspaceConfig) {
 if (workspaceRoot(workspace) && isSampleSnapshot(store.activeId)) scanWorkspace(workspace);
 else if (!workspaceRoot(workspace) && store.activeId.startsWith("workspace-")) store.activate(sampleId);
 
-const dist = resolve(import.meta.dir, "../web/dist");
 let bridge: BridgeClient | undefined;
 let connecting = false;
 let restartRequired = false;
@@ -886,7 +888,7 @@ function readInteger(url: URL, name: string, fallback: number, min: number, max:
 let cliRunning = false;
 const server = Bun.serve({
   hostname: "127.0.0.1",
-  port: Number(Bun.env.LODESTONE_PORT ?? 4001),
+  port,
   async fetch(request, server) {
     const url = new URL(request.url);
     if (!["127.0.0.1", "localhost"].includes(url.hostname)) {
@@ -1052,7 +1054,7 @@ const server = Bun.serve({
     } catch (error) {
       return failure(error instanceof Error ? error.message : "Could not read workspace data.");
     }
-    if (url.pathname === "/api/status") return Response.json(status());
+    if (url.pathname === "/api/status") return Response.json(status(), { headers: { "X-Lodestone": "1" } });
     if (url.pathname === "/api/snapshots") return Response.json(store.snapshots(!workspaceRoot(workspace)));
     if (url.pathname === "/api/diff") {
       const base = store.snapshot(url.searchParams.get("base") ?? "");
@@ -1115,6 +1117,7 @@ const server = Bun.serve({
 watcher.start(workspaceRoot(workspace));
 
 console.log(`Lodestone server listening at ${server.url}`);
+openBrowser(server.url.href);
 
 function autoConnectPath() {
   return workspace.autoConnectBridge === false ? null : workspace.instancePath;
