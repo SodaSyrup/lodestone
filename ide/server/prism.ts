@@ -210,7 +210,7 @@ function jarHash(path: string) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
-function findBridgeJar(loader: keyof typeof loaderIds, minecraftVersion: string) {
+export function findBridgeJar(loader: keyof typeof loaderIds, minecraftVersion: string) {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,63}$/.test(minecraftVersion)) return;
   const lib = resolve(import.meta.dir, "../../bridge/versions", `${minecraftVersion}-${loader}/build/libs`);
   const jars = bridgeFiles(lib).filter((name) => name.endsWith(`-${loader}.jar`) &&

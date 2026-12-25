@@ -13,7 +13,7 @@ import { versionDiff } from "./diff";
 import { isRegistryKind, isSampleSnapshot, RegistryStore } from "./store";
 
 import { dataDir, object, readJson, stateDir, string, workspaceDataPath, writeJson } from "./local-json";
-import { createPrismInstance, findPrismInstance, installBridgeToInstance, listPrismInstances, minecraftPath, PrismNotFound, updatePrismInstance, validGroup } from "./prism";
+import { findBridgeJar, createPrismInstance, findPrismInstance, installBridgeToInstance, listPrismInstances, minecraftPath, PrismNotFound, updatePrismInstance, validGroup } from "./prism";
 import { pakkuSummary, preparePakkuVersion, updatePakkuMetadata, updatePakkuProjectSide } from "./pakku";
 import { cachedPlatformUpdates, checkPlatformUpdates, getModrinthIcons, getModrinthProject, searchModrinth } from "./platforms";
 import { loadEquipmentStages, loadMilestones, loadNotes, saveEquipmentStage, saveMilestone, saveNote } from "./pack-meta";
@@ -254,7 +254,25 @@ function autoApplyScript(client: BridgeClient, scope: "KUBEJS_SERVER" | "KUBEJS_
   return operation;
 }
 
-async function launchLinkedGame(restart: boolean) {
+async function prepareLaunch(config: WorkspaceConfig, id: string, force: boolean) {
+  let sync: PakkuSyncResult | undefined;
+  if (separatePack(config)) {
+    cliOutput("Syncing pack files.", "stdout");
+    sync = await syncPakkuToInstance(config.packPath!, config.instancePath!, cliOutput);
+    if (sync.failed.length && !force) return { failed: sync.failed, count: sync.conflicts.length };
+  }
+  if (workspace !== config) throw new Error("The workspace changed during launch.");
+  const { instance } = findPrismInstance(config.prismRoot, id);
+  if (!instance.loader || !instance.minecraftVersion || !findBridgeJar(instance.loader, instance.minecraftVersion)) {
+    cliOutput("No bridge JAR is available. Starting offline.", "stdout");
+  } else if (!instance.bridgeInstalled || instance.bridgeOutdated) {
+    cliOutput("Installing the bridge.", "stdout");
+    installBridgeToInstance(config.prismRoot, id);
+  } else cliOutput("The bridge is up to date.", "stdout");
+  return { count: sync?.conflicts.length ?? 0 };
+}
+
+async function playGame({ restart, force }: { restart: boolean; force: boolean }) {
   if (gameAction || applying || connecting) return failure("A bridge action is already in progress.", 409);
   if (!restart && bridge?.live) return failure("The game is already live.", 409);
   const config = workspace;
@@ -262,6 +280,7 @@ async function launchLinkedGame(restart: boolean) {
   gameAction = true;
   publish();
   try {
+    cliOutput("Finding the linked Prism instance.", "stdout");
     const { groups } = await listPrismInstances(config.prismRoot);
     const linked = realpathSync(config.instancePath);
     const instance = groups.flatMap(({ instances }) => instances)
@@ -272,6 +291,7 @@ async function launchLinkedGame(restart: boolean) {
     }
     checkWorkspace();
     if (restart && bridge?.live) {
+      cliOutput("Closing Minecraft.", "stdout");
       const client = bridge;
       const result = await client.quit();
       if (!result.ok) throw new Error(result.message || "Minecraft did not accept the quit request.");
@@ -280,12 +300,15 @@ async function launchLinkedGame(restart: boolean) {
       if (client.live) return failure("Minecraft did not close within 15 seconds.", 504);
     }
     checkWorkspace();
-    if (separatePack(config)) await syncOverrides(config);
+    const { failed, count } = await prepareLaunch(config, instance.id, force);
+    if (failed) return Response.json({ error: "Some pack files failed to install.", failed, canForce: true }, { status: 409 });
+    checkWorkspace();
+    cliOutput("Launching " + instance.name + ".", "stdout");
     const result = await launchPrism(config, {
       instanceDir: instance.id, world: config.prismDefaultWorld ?? undefined,
     }, cliOutput);
     if (!result.ok) throw new Error(result.stderr.trim() || "Prism could not launch the instance.");
-    return Response.json({ ok: true, message: `Launching ${instance.name}.` });
+    return Response.json({ ok: true, message: `Launching ${instance.name}.` + (count ? ` ${count} instance files differ from the pack.` : "") });
   } finally {
     gameAction = false;
     publish();
@@ -354,7 +377,14 @@ async function executeRunConfig(config: RunConfig): Promise<RunConfigExecutionRe
         const folder = basename(path);
         const instanceDir = config.instanceDir ??
           (folder === "minecraft" || folder === ".minecraft" ? basename(dirname(path)) : folder);
-        if (config.syncBeforeLaunch && separatePack(workspace)) await syncOverrides(workspace);
+        const current = workspace;
+        const { instance } = findPrismInstance(current.prismRoot, instanceDir);
+        if (config.syncBeforeLaunch !== false && path && existsSync(instance.instancePath) &&
+            realpathSync(instance.instancePath) === realpathSync(path)) {
+          const { failed } = await prepareLaunch(current, instance.id, false);
+          if (failed) throw new Error("Some pack files failed to install.");
+        }
+        if (workspace !== current) throw new Error("The workspace changed during launch.");
         const result = await launchPrism(workspace, {
           instanceDir, world: config.world ?? workspace.prismDefaultWorld ?? undefined, background: config.background,
         }, cliOutput);
@@ -795,7 +825,7 @@ async function post(request: Request, path: string) {
     return Response.json(await bridge.command(command));
   }
   if (path === "/api/bridge/boot" || path === "/api/bridge/restart") {
-    return launchLinkedGame(path.endsWith("/restart"));
+    return playGame({ restart: path.endsWith("/restart"), force: body.force === true });
   }
   if (path === "/api/bridge/refresh") {
     if (!bridge?.live) return failure("The bridge is offline.", 409);

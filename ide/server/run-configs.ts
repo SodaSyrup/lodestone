@@ -11,9 +11,8 @@ export function loadRunConfigs(root: string | null): RunConfigState {
   const saved = readJson(pathFor(root));
   if (saved !== undefined) return validateState(saved);
   return saveRunConfigs(root, {
-    activeId: "prism",
+    activeId: "reload",
     configs: [
-      { id: "prism", name: "Launch Prism Instance", kind: "prism_launch" },
       { id: "reload", name: "Sync Overrides + Reload", kind: "sync_and_reload", reloadScope: "SERVER_DATA" },
       { id: "pakku-fetch", name: "Pakku Fetch", kind: "pakku", pakkuAction: "fetch" },
     ],

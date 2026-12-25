@@ -715,7 +715,10 @@ function App() {
     }
   }
 
-  async function bridgeAction(action: "boot" | "restart" | "refresh") {
+  const [retry, setRetry] = useState<"boot" | "restart" | null>(null);
+  useEffect(() => setRetry(null), [workspaceRevision]);
+  async function bridgeAction(action: "boot" | "restart" | "refresh", force = false) {
+    setRetry(null);
     setBusy(true);
     setNotice("");
     try {
@@ -723,7 +726,14 @@ function App() {
         setStatus(await postJson<InspectorStatus>("/api/bridge/refresh", {}));
         setRevision((value) => value + 1);
       } else {
-        const { message } = await postJson<{ ok: boolean; message: string }>(`/api/bridge/${action}`, {});
+        showOutput();
+        const response = await fetch(`/api/bridge/${action}`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ force }),
+        });
+        const { message, error, canForce } = await response.json();
+        setRevision(v => v + 1);
+        if (response.status === 409 && canForce) setRetry(action);
+        if (!response.ok) throw new Error(error);
         setNotice(message);
       }
     } catch (error) {
@@ -866,7 +876,8 @@ function App() {
             onClick={() => void bridgeAction("refresh")}><span />Live · In Sync</button>
           : <div className="live-status-actions">
             <span className="live-status-pill" title={connection} role="status"><span />Offline</span>
-            {instancePath && <button type="button" onClick={() => void bridgeAction("boot")}>Boot Game</button>}
+            {instancePath && <button className="primary" disabled={busy} type="button"
+              onClick={() => void bridgeAction(retry ?? "boot", !!retry)}>{retry ? "Launch Anyway" : "Play"}</button>}
           </div>}</div>
         <button className="icon-button" aria-label="Toggle Inspector" aria-pressed={inspectorOpen}
           title="Toggle Inspector" onClick={toggleInspector}><Icon name="inspector" /></button>

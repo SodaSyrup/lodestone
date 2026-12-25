@@ -217,7 +217,7 @@ export function RunConfigDialog({ state, save, close }: {
               Run in Background
             </label>
             <label className="run-config-check">
-              <input type="checkbox" checked={selected.syncBeforeLaunch ?? false}
+              <input type="checkbox" checked={selected.syncBeforeLaunch ?? true}
                 onChange={(event) => update({ syncBeforeLaunch: event.target.checked })} />
               Sync overrides before launch
             </label>
